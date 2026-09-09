@@ -5,9 +5,9 @@
 * [RP2350A](https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-008373-DS-2-rp2350-datasheet.pdf)
   * Hardware-implemented DSHOT
 
-* [STM32F405RGT6](https://www.st.com/content/ccc/resource/technical/document/datasheet/ef/92/76/6d/bb/c2/4f/f7/DM00037051.pdf/files/DM00037051.pdf/jcr:content/translations/en.DM00037051.pdf)
+* [STM32H743VIH6](https://www.st.com/resource/en/datasheet/stm32h743ai.pdf)
   * Familiar STM32 Ecosystem
-  * Mature and rock-solid
+  * Current and Supported by Betaflight
 
 ## MCU 2
 
