@@ -22,19 +22,26 @@
 
 **TBD**
 
+## Battery
+
+* [Molicel P30B](https://www.molicel.com/inr-18650-p30b/)
+  * [Purchase Link](https://uae.microless.com/product/molicel-inr-18650-p30b-li-ion-battery-3-6v-voltage-3000mah-nominal-capacity-inr-18650-p30b/)
+  * Capacity (mAh): 3000
+  * Continuous Discharge Current (A) : 36
+
 ## Motors
+
+* [HGLRC SPECTER 1002](https://www.hglrc.com/collections/10-series-motors/products/hglrc-specter-1002-21000kv-brushless-motor) with [Gemfan 1635 3-Blade 40mm Propellers]
+  * KV: 21000
+  * Weight (g): 2.70
+  * Max Thrust (g): 71
+  * Max Current (A): 8.90
 
 * [Betafpv 0802 Champion](https://betafpv.com/collections/0802-motors/products/0802-brushless-motors-2026?variant=43034729939078) with [Gemfan 1614 3-Blade 40mm Propellers](https://betafpv.com/products/gemfan-1614-3-blade-propellers-1-0mm-shaft)
   * KV: 28000
   * Weight (g): 1.95
   * Max Thrust (g): 58.2
   * Max Current (A): 9.00
-
-* [Betafpv 0802 Freestyle](https://betafpv.com/collections/0802-motors/products/0802-brushless-motors-2026?variant=43034730004614) with [Gemfan 1614 3-Blade 40mm Propellers](https://betafpv.com/products/gemfan-1614-3-blade-propellers-1-0mm-shaft)
-  * KV: 22000
-  * Weight (g): 1.88
-  * Max Thrust (g): 58.2
-  * Max Current (A): 5.90
 
 ## ESC
 
