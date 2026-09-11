@@ -55,6 +55,12 @@
   * Native SPI
   * Betaflight recomendded alternative to ICM-42688-P
 
+* [VL53L8CX](https://www.st.com/resource/en/datasheet/vl53l8cx.pdf)
+  * Max Range (m): 4.0
+  * Min Range (m): **TBD**
+  * Accuracy (mm): **TBD**
+  * Update Rate (Hz): 60
+
 * [VL53L4CDV0DH/1](https://www.st.com/resource/en/datasheet/vl53l4cd.pdf)
   * Max Range (m): 1.3
   * Min Range (m): 0.04

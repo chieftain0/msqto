@@ -33,6 +33,8 @@
 /* USER CODE END 1 */
 
 /** Configure pins
+     PA14 (JTCK/SWCLK)   ------> DEBUG_JTCK-SWCLK
+     PA13 (JTMS/SWDIO)   ------> DEBUG_JTMS-SWDIO
      PH0-OSC_IN (PH0)   ------> RCC_OSC_IN
      PH1-OSC_OUT (PH1)   ------> RCC_OSC_OUT
 */
