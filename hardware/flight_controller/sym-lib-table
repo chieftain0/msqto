@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "TPS631000DRLR")(type "KiCad")(uri "/home/behruz/Desktop/msqto/hardware/libs/TPS631000DRLR/KiCADv6/TPS631000DRLR.kicad_sym")(options "")(descr ""))
+)
