@@ -31,14 +31,16 @@
 * [HGLRC SPECTER 1002](https://www.hglrc.com/collections/10-series-motors/products/hglrc-specter-1002-21000kv-brushless-motor) with [Gemfan 1635 3-Blade 40mm Propellers]
   * KV: 21000
   * Weight (g): 2.70
-  * Max Thrust (g): 71
+  * 50% Thrust (g): 31
+  * 100% Thrust (g): 71
   * Max Current (A): 8.90
 
-* [Betafpv 0802 Champion](https://betafpv.com/collections/0802-motors/products/0802-brushless-motors-2026?variant=43034729939078) with [Gemfan 1614 3-Blade 40mm Propellers](https://betafpv.com/products/gemfan-1614-3-blade-propellers-1-0mm-shaft)
-  * KV: 28000
-  * Weight (g): 1.95
-  * Max Thrust (g): 58.2
-  * Max Current (A): 9.00
+* [GEPRC SPEEDX2 1002](https://geprc.com/product/geprc-speedx2-1002-25000kv-18000kv-motor/) with [Gemfan 1635 3-Blade 40mm Propellers]
+  * KV: 25000
+  * Weight (g): 2.50
+  * 50% Thrust (g): 37
+  * 100% Thrust (g): 83
+  * Max Current (A): 10.6
 
 ## ESC
 
@@ -54,16 +56,9 @@
 
 * [VL53L5CX](https://www.st.com/resource/en/datasheet/vl53l5cx.pdf)
   * Max Range (m): 4.0
-  * Min Range (m): **TBD**
-  * Accuracy (mm): **TBD**
+  * Min Range (cm): 4.0
+  * Accuracy (%): $\pm$ 5
   * Update Rate (Hz): 60
-
-* [VL53L4CDV0DH/1](https://www.st.com/resource/en/datasheet/vl53l4cd.pdf)
-  * Max Range (m): 1.3
-  * Min Range (m): 0.04
-  * Accuracy (mm): $\pm$ 1
-  * Update Rate  (Hz): 100
-  * Weight (g): 0.055
 
 * [MLX90640](https://www.digikey.com/en/products/detail/melexis-technologies-nv/MLX90640ESF-BAA-000-TU/8638463)
   * Resolution: 32x24
