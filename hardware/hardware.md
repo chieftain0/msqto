@@ -2,14 +2,15 @@
 
 ## MCU 1
 
-* [RP2350A](https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-008373-DS-2-rp2350-datasheet.pdf)
-  * Hardware-implemented DSHOT
-
 * [STM32H743VIH6](https://www.st.com/resource/en/datasheet/stm32h743ai.pdf)
   * Familiar STM32 Ecosystem
   * Current and Supported by Betaflight
 
-## MCU 2
+## Communication
+
+* [ESP32-C3FH4](https://documentation.espressif.com/esp32-c3_datasheet_en.html)
+  * WiFi 4 and Bluetooth (LE)
+  * Flash (MB): 4
 
 * [ESP32-S3FH4R2](https://documentation.espressif.com/esp32-s3_datasheet_en.html)
   * WiFi 4 and Bluetooth (LE)
@@ -17,10 +18,6 @@
   * PSRAM (MB): 2
   * Communication: 2xI2C, 4xSPI
   * Full, per peripheral DMA
-
-## Communication
-
-**TBD**
 
 ## Battery
 
