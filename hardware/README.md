@@ -8,10 +8,6 @@
 
 ## Communication
 
-* [ESP32-C3FH4](https://documentation.espressif.com/esp32-c3_datasheet_en.html)
-  * WiFi 4 and Bluetooth (LE)
-  * Flash (MB): 4
-
 * [ESP32-S3FH4R2](https://documentation.espressif.com/esp32-s3_datasheet_en.html)
   * WiFi 4 and Bluetooth (LE)
   * Flash (MB): 4
@@ -44,15 +40,16 @@
 
 ## ESC
 
-* [1S AM32 20A Brushless Motor ESC](https://ar.aliexpress.com/item/1005009130843198.html)
-  * Max Current (A): 20
-  * Weight (g): **TBD**
+* [STSPIN32F0](https://www.st.com/content/ccc/resource/technical/document/datasheet/group3/4a/93/f4/8d/fb/ac/4b/18/DM00330483/files/DM00330483.pdf/jcr:content/translations/en.DM00330483.pdf)
+
+* [SIZ340DT-T1-GE3]()
+  * $V_{GS, th}$ (V) = 2.4
 
 ## Sensors
 
-* [LSM6DSV16XTR](https://www.st.com/content/ccc/resource/technical/document/datasheet/group3/47/03/b2/44/47/32/4b/76/DM00741844/files/DM00741844.pdf/jcr:content/translations/en.DM00741844.pdf)
+* [BMI270](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmi270-ds000.pdf)
   * Native SPI
-  * Betaflight recomendded alternative to ICM-42688-P
+  * Mature Betaflight Support
 
 * [VL53L5CX](https://www.st.com/resource/en/datasheet/vl53l5cx.pdf)
   * Max Range (m): 4.0
