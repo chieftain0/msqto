@@ -47,9 +47,9 @@
 
 ## Sensors
 
-* [BMI270](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmi270-ds000.pdf)
+* [ICM-40609-D]()
   * Native SPI
-  * Mature Betaflight Support
+  * Official Betaflight Support
 
 * [VL53L5CX](https://www.st.com/resource/en/datasheet/vl53l5cx.pdf)
   * Max Range (m): 4.0
