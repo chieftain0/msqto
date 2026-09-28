@@ -1,0 +1,16 @@
+# Python generated files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor and operating-system temporary files
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Local secrets
+.env
+.env.*
+!.env.example
