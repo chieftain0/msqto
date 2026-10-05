@@ -86,7 +86,7 @@ if not node.subscribe(
 
 # ---------- Logging ----------
 
-log_dir = Path.home() / "capstone_drone" / "logs"
+log_dir = Path(__file__).resolve().parent.parent / "logs"
 log_dir.mkdir(parents=True, exist_ok=True)
 log_path = log_dir / f"flight_sequence_{time.time_ns()}.csv"
 
