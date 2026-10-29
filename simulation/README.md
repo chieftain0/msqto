@@ -1,0 +1,60 @@
+# MSQTO simulation: Betaflight SITL + Gazebo
+
+The custom MSQTO micro-drone (200 g, 10 cm, six ToF sensors) simulated in Gazebo 10
+(Jetty), stabilised by real Betaflight firmware running as a Linux program (SITL), and
+flown by a Python "offboard computer" that does position control, waypoints and path
+planning.
+
+```
+fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002--> bridge --> Gazebo physics
+       ^                                                                     |
+       +------------- ground truth UDP 9005 / ToF topics <-------------------+
+```
+
+**Start here:**
+1. [docs/1_how_it_works.md](docs/1_how_it_works.md): drones, control loops, Gazebo,
+   Betaflight and how they connect, from zero.
+2. [docs/2_running_and_testing.md](docs/2_running_and_testing.md): setup, every
+   command, troubleshooting, exercises.
+3. [docs/3_navigation_roadmap.md](docs/3_navigation_roadmap.md): waypoints, ToF
+   sensors, obstacle course, A* planning, and the path to GPS-denied flight.
+
+## Quick start (Ubuntu machine, after the one-time setup in guide 2)
+
+```bash
+cd ~/msqto/simulation
+bash scripts/start_betaflight.sh                 # terminal 1
+bash scripts/start_gazebo.sh                     # terminal 2 (or: ... obstacle_course)
+/usr/bin/python3 fly.py check                    # terminal 3, then: hover | rise |
+                                                 #   waypoints missions/square.json | navigate
+python3 tools/plot_flight.py logs/flight_check_<time>.csv
+```
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `fly.py` | mission runner (entry point) |
+| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (outer loop), `flight` (missions, safety, logs), `tof`, `planner` |
+| `models/` | `params.json` + `build_model.py` → generated `msqto/model.sdf` (drone + ToF sensors) |
+| `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf` (slalom, pillars, tunnel) |
+| `missions/` | waypoint files (`square.json`, planned `obstacle_course.json`) |
+| `bridge/` | `MsqtoBetaflightBridge` Gazebo plugin (C++) |
+| `betaflight/` | reference `eeprom.bin` config, required `scheduler_fix.patch` |
+| `scripts/` | `start_betaflight.sh`, `start_gazebo.sh` |
+| `tools/` | `bf_cli.py`, `ground_test.py`, `plan_path.py`, `plot_flight.py`, `stand_in_sim.py` |
+| `tests/` | offline checks: `python3 -m unittest discover -s tests` |
+| `archive/` | earlier stages (X3 baseline, velocity-control v1, Betaflight bring-up) |
+
+## Status
+
+* **Validated in Gazebo (26 Oct 2026, original package):** hover, rise and square
+  missions with Betaflight in the loop, position error under 1.5 cm.
+* **Reorganised 29 Oct 2026, verified offline only** (no Gazebo on the authoring
+  machine): the generated model's physics matches the flown model exactly, the
+  outer-loop maths matches the flown version (unit tests), and every mission ran end
+  to end against `tools/stand_in_sim.py` and a Betaflight stand-in. **New and not yet
+  run in Gazebo:** the ToF sensors, the obstacle-course world and the `<include>`-based
+  world loading. Run `fly.py check` and guide 3's ToF check first.
+* Ideal simulation: perfect sensors, ground-truth position, provisional
+  mass/inertia/thrust. It validates software, not the aircraft.
