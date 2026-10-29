@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Offline checks: run anywhere, no Gazebo or Betaflight needed.
+
+  python3 -m unittest discover -s tests -v        (from the simulation/ folder)
+
+They catch mistakes in the maths, the generated model and the world files before
+you spend time launching the simulator. They do NOT prove the drone flies.
+"""
+import json
+import math
+import socket
+import sys
+import threading
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SIM = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SIM))
+
+from msqto_sim import bf_link, planner  # noqa: E402
+from msqto_sim.control import Gains, OuterLoop, angle_to_stick, rate_to_deflection  # noqa: E402
+from msqto_sim.tof import closest_ahead  # noqa: E402
+
+
+class StickMapping(unittest.TestCase):
+    """Reference values from the version flown on 26 Oct 2026 (msqto_flight.py)."""
+
+    def test_angle_to_stick(self):
+        for deg, us in [(-30, 1154.4213828033767), (-5, 1373.8779570534648), (0, 1500.0),
+                        (3, 1592.5256822209185), (12, 1708.9174104526942), (45, 1929.3370895278103)]:
+            self.assertAlmostEqual(angle_to_stick(deg), us, places=9)
+
+    def test_rate_curve_inverse(self):
+        for rate in (-600, -60, -7, 0, 7, 60, 600):
+            x = rate_to_deflection(rate)
+            self.assertAlmostEqual(70 * x + 600 * x * abs(x), rate, places=9)
+
+    def test_outer_loop_matches_flown_version(self):
+        ctl = OuterLoop(Gains())
+        st = {'pos': (0.1, -0.2, 0.9), 'vel': (0.05, 0.1, -0.02), 'roll': 3.0, 'pitch': -2.0, 'yaw': 30.0}
+        self.assertAlmostEqual(ctl.altitude(1.0, 0.0, st, 0.02), 1656.3788446737303, places=9)
+        self.assertAlmostEqual(ctl.altitude(1.0, 0.0, st, 0.02), 1656.4590032918748, places=9)
+        roll, pitch = ctl.position((0.5, 0.5), st)
+        self.assertAlmostEqual(roll, -2.2701845952174042, places=9)
+        self.assertAlmostEqual(pitch, 4.002488375895126, places=9)
+        self.assertAlmostEqual(ctl.heading(10.0, st), 1603.1865014522382, places=9)
+
+    def test_velocity_feedforward(self):
+        # Drone exactly on a setpoint that moves at the drone's speed: no correction needed.
+        ctl = OuterLoop(Gains())
+        st = {'pos': (1, 1, 1), 'vel': (0.3, 0, 0), 'roll': 0, 'pitch': 0, 'yaw': 0}
+        self.assertEqual(ctl.position((1, 1), st, vel_sp=(0.3, 0)), (0.0, 0.0))
+
+
+class Frames(unittest.TestCase):
+    def test_euler(self):
+        r, p, y = bf_link.quat_to_euler_deg(math.cos(0.25), 0, 0, math.sin(0.25))   # 30 deg yaw
+        self.assertAlmostEqual(y, math.degrees(0.5))
+        r, p, y = bf_link.quat_to_euler_deg(math.cos(0.1), 0, math.sin(0.1), 0)     # +y rotation
+        self.assertAlmostEqual(p, math.degrees(0.2))          # + pitch = nose down in FLU
+
+    def test_closest_ahead(self):
+        ranges = {'front': 1.0, 'left': 0.3, 'right': 2.0, 'back': 0.2, 'up': 0.1}
+        self.assertEqual(closest_ahead(ranges, (1, 0)), 1.0)
+        self.assertEqual(closest_ahead(ranges, (1, 1)), 0.3)
+        self.assertEqual(closest_ahead(ranges, (-1, 0)), 0.2)
+
+
+class Model(unittest.TestCase):
+    def setUp(self):
+        self.model = ET.parse(SIM / 'models/msqto/model.sdf').getroot().find('model')
+        self.params = json.loads((SIM / 'models/params.json').read_text())
+
+    def test_mass_and_inertia(self):
+        links = self.model.findall('link')
+        self.assertAlmostEqual(sum(float(l.findtext('inertial/mass')) for l in links), 0.2)
+        for link in links:
+            d = [float(link.findtext(f'inertial/inertia/{k}')) for k in ('ixx', 'iyy', 'izz')]
+            self.assertTrue(all(v > 0 for v in d))
+            self.assertLessEqual(2 * max(d), sum(d) + 1e-12)     # triangle inequality of inertia
+
+    def test_motors(self):
+        motors = [p for p in self.model.findall('plugin') if p.get('name').endswith('MulticopterMotorModel')]
+        self.assertEqual([int(p.findtext('actuator_number')) for p in motors], [0, 1, 2, 3])
+        self.assertEqual([p.findtext('turningDirection') for p in motors], ['ccw', 'ccw', 'cw', 'cw'])
+        for p in motors:
+            thrust = float(p.findtext('motorConstant')) * float(p.findtext('maxRotVelocity')) ** 2
+            self.assertAlmostEqual(thrust, self.params['max_thrust_per_rotor_n'])
+
+    def test_bridge_first(self):
+        first = self.model.findall('plugin')[0]
+        self.assertEqual(first.get('filename'), 'MsqtoBetaflightBridge')
+        self.assertEqual(first.findtext('enable_actuation'), 'true')
+
+    def test_tof_sensors(self):
+        sensors = self.model.findall('link/sensor')
+        self.assertEqual(sorted(s.findtext('topic') for s in sensors),
+                         sorted(f'/msqto/tof/{n}' for n in ('front', 'back', 'left', 'right', 'up', 'down')))
+        for s in sensors:
+            self.assertEqual(s.get('type'), 'gpu_lidar')
+
+    def test_unique_sibling_names(self):
+        for link in self.model.findall('link'):
+            for tag in ('visual', 'collision', 'sensor'):
+                names = [e.get('name') for e in link.findall(tag)]
+                self.assertEqual(len(names), len(set(names)), f'{link.get("name")} {tag}')
+
+
+class Worlds(unittest.TestCase):
+    def test_worlds_include_model(self):
+        for path in (SIM / 'worlds').glob('*.sdf'):
+            world = ET.parse(path).getroot().find('world')
+            self.assertIn('model://msqto', [i.findtext('uri') for i in world.findall('include')], path.name)
+
+    def test_course_has_sensors_system(self):
+        world = ET.parse(SIM / 'worlds/obstacle_course.sdf').getroot().find('world')
+        self.assertIn('gz::sim::systems::Sensors', [p.get('name') for p in world.findall('plugin')])
+
+
+class Planner(unittest.TestCase):
+    WORLD = SIM / 'worlds/obstacle_course.sdf'
+
+    def test_pose_composition(self):
+        tunnel_roof = [o for o in planner.load_obstacles(self.WORLD) if o.name == 'tunnel/roof'][0]
+        lo, hi = tunnel_roof.world_aabb()
+        self.assertAlmostEqual(lo[2], 1.0)
+        self.assertAlmostEqual((lo[0] + hi[0]) / 2, 4.65)
+
+    def test_rotated_box(self):
+        yawed = planner.Obstacle('b', 'box', planner.Pose(planner._rpy_matrix(0, 0, math.pi / 4)), (2, 0.2, 1))
+        self.assertTrue(yawed.contains((0.6, 0.6, 0)))
+        self.assertFalse(yawed.contains((0.6, -0.6, 0)))
+
+    def test_course_path(self):
+        grid, raw, wps = planner.plan(self.WORLD, (0, 0), (5.25, 0), 0.8)
+        self.assertEqual(wps[0], (0, 0))
+        self.assertEqual(wps[-1], (5.25, 0))
+        for a, b in zip(wps, wps[1:]):
+            self.assertTrue(grid.line_free(a, b))
+        # Every point along the path keeps the clearance from every obstacle near flight height.
+        obstacles = [o for o in planner.load_obstacles(self.WORLD) if o.world_aabb()[1][2] > 0.65]
+        for x, y in raw:
+            for o in obstacles:
+                self.assertFalse(o.contains((x, y, 0.8), 0.185 - grid.res), o.name)
+        # It has to pass through the tunnel (x 4.3..5.0, |y| < 0.5).
+        self.assertTrue(any(4.3 < x < 5.0 and abs(y) < 0.5 for x, y in raw))
+
+    def test_blocked_goal(self):
+        with self.assertRaises(ValueError):
+            planner.plan(self.WORLD, (0, 0), (1.2, -0.5), 0.8)        # inside partition A
+
+
+class MspFraming(unittest.TestCase):
+    def test_request_response(self):
+        server = socket.socket()
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+
+        def fake_betaflight():
+            conn, _ = server.accept()
+            assert conn.recv(6) == b'$M<\x00\x77\x77'           # MSP_BOXIDS request
+            payload = bytes([0, 1, 2])                         # box id 0 (ARM) at bit 0
+            ck = len(payload) ^ 0x77
+            for b in payload:
+                ck ^= b
+            conn.sendall(b'junk$M>' + bytes([len(payload), 0x77]) + payload + bytes([ck]))
+            conn.close()
+        threading.Thread(target=fake_betaflight, daemon=True).start()
+        msp = bf_link.Msp(port)
+        self.assertEqual(msp.arm_bit(), 0)
+        msp.close()
+        server.close()
+
+
+class WaypointFiles(unittest.TestCase):
+    def test_missions_load(self):
+        sys.argv = ['fly.py']
+        import fly
+        for path in (SIM / 'missions').glob('*.json'):
+            frame, points, hold = fly.load_waypoints(path)
+            self.assertIn(frame, ('world', 'start'))
+            self.assertTrue(all(len(p) == 3 for p in points), path.name)
+
+
+if __name__ == '__main__':
+    unittest.main()

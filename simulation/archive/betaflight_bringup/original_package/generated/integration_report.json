@@ -1,0 +1,20 @@
+{
+  "source": "/home/apt296/msqto/simulation/msqto_sim_v1",
+  "mass_kg": 0.2,
+  "bf_to_rotor": [
+    1,
+    2,
+    3,
+    0
+  ],
+  "max_speed_rad_s": 6000.0,
+  "actuation_enabled": false,
+  "directions_by_rotor": {
+    "rotor_0": "ccw",
+    "rotor_1": "ccw",
+    "rotor_2": "cw",
+    "rotor_3": "cw"
+  },
+  "sensor_model": "Ideal physics-derived specific force, gyro and attitude; no noise or bias",
+  "firmware_commit": "4fc1520c5a5decddc8ef07ad57c0e766ea8747ba"
+}

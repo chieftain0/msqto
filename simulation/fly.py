@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Fly the simulated MSQTO drone: Betaflight SITL holds attitude, this script flies the sticks.
+
+Start Betaflight and Gazebo first (scripts/start_betaflight.sh, scripts/start_gazebo.sh),
+close Betaflight Configurator, then for example:
+
+  /usr/bin/python3 fly.py check                      # run first: take-off, tilt test, land
+  /usr/bin/python3 fly.py hover                      # 1.0 m, hold 10 s, land
+  /usr/bin/python3 fly.py rise                       # 1.0 -> 1.4 -> 0.6 -> 1.0 m
+  /usr/bin/python3 fly.py waypoints missions/square.json
+  /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
+
+Every run writes logs/flight_<mission>_<time>.csv; plot it with tools/plot_flight.py.
+Safety: aborts (throttle cut + disarm) on tilt > 30 deg, stale state, unexpected disarm,
+or 0.8 m above the highest setpoint. Ctrl+C cuts throttle and disarms.
+"""
+import argparse
+import dataclasses
+import json
+import math
+from pathlib import Path
+
+from msqto_sim.control import Gains
+from msqto_sim.flight import Abort, Flight, FlightConfig
+
+HERE = Path(__file__).resolve().parent
+
+
+def load_waypoints(path):
+    """Waypoint file (JSON), e.g. missions/square.json:
+      frame      "world" (Gazebo coordinates) or "start" (offsets from the take-off point)
+      height_m   height for waypoints given as [x, y]
+      hold_s     pause at each waypoint (optional)
+      waypoints  [[x, y], [x, y, h], ...]
+    Returns (frame, [(x, y, h), ...], hold_s)."""
+    spec = json.loads(Path(path).read_text())
+    frame = spec.get('frame', 'world')
+    if frame not in ('world', 'start'):
+        raise ValueError(f'{path}: frame must be "world" or "start", not {frame!r}')
+    height = spec.get('height_m')
+    points = []
+    for wp in spec['waypoints']:
+        if len(wp) == 2 and height is None:
+            raise ValueError(f'{path}: waypoint {wp} has no height and the file has no height_m')
+        points.append((float(wp[0]), float(wp[1]), float(wp[2] if len(wp) == 3 else height)))
+    return frame, points, float(spec.get('hold_s', 1.0))
+
+
+def add_dataclass_options(parser, cls, skip=()):
+    """--kp-z, --xy-speed, ... straight from the Gains / FlightConfig defaults."""
+    for f in dataclasses.fields(cls):
+        if f.name not in skip:
+            parser.add_argument('--' + f.name.replace('_', '-'), type=type(f.default), default=f.default,
+                                help=f'(default {f.default})')
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('mission', choices=['check', 'hover', 'rise', 'waypoints', 'navigate'])
+    ap.add_argument('file', nargs='?', help='waypoint JSON file (waypoints mission)')
+    ap.add_argument('--world', type=Path, default=HERE / 'worlds/obstacle_course.sdf',
+                    help='world the navigate planner reads obstacles from')
+    ap.add_argument('--goal', type=float, nargs=2, metavar=('X', 'Y'), default=(5.25, 0.0),
+                    help='navigate: goal in world coordinates')
+    ap.add_argument('--height', type=float, default=0.8, help='navigate: flight height (m)')
+    ap.add_argument('--clearance', type=float, default=0.185,
+                    help='navigate: min distance from drone centre to obstacles (m)')
+    tof = ap.add_mutually_exclusive_group()
+    tof.add_argument('--tof', dest='tof', action='store_true', default=None,
+                     help='read ToF sensors and stop before obstacles (default for navigate)')
+    tof.add_argument('--no-tof', dest='tof', action='store_false')
+    add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
+    add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
+    args = ap.parse_args()
+
+    waypoints = None
+    if args.mission == 'waypoints':
+        if not args.file:
+            ap.error('waypoints needs a file, e.g. missions/square.json')
+        frame, waypoints, hold = load_waypoints(args.file)
+    use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
+
+    gains = Gains(**{f.name: getattr(args, f.name) for f in dataclasses.fields(Gains)})
+    cfg = FlightConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(FlightConfig)
+                          if f.name != 'log_dir'})
+    tof_array = None
+    if use_tof:
+        from msqto_sim.tof import ToFArray
+        tof_array = ToFArray()
+    fl = Flight(gains, cfg, tof_array)
+
+    status = 'COMPLETE'
+    log_path = None
+    try:
+        fl.preflight()
+        if args.mission == 'navigate':
+            from msqto_sim.planner import plan
+            _, _, path = plan(args.world, fl.home, args.goal, args.height, clearance=args.clearance)
+            waypoints = [(x, y, args.height) for x, y in path[1:]]
+            if not waypoints:
+                raise Abort('the goal is where the drone already is')
+            hold = 0.5
+            length = sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+            fl.note(f'planned {len(waypoints)} waypoints, {length:.2f} m: '
+                    + ' '.join(f'({x:.2f},{y:.2f})' for x, y, _ in waypoints))
+        elif args.mission == 'waypoints' and frame == 'start':
+            waypoints = [(fl.home[0] + x, fl.home[1] + y, h) for x, y, h in waypoints]
+        log_path = fl.open_log(args.mission)
+        fl.arm()
+
+        if args.mission == 'check':
+            fl.takeoff(0.5)
+            fl.hold(3.0, 'hold')
+            fl.note('recovery check (+-5 deg steps)')
+            fl.recovery_check(0.5)
+        elif args.mission == 'hover':
+            fl.takeoff(1.0)
+            fl.hold(10.0, 'hold')
+        elif args.mission == 'rise':
+            fl.takeoff(1.0)
+            for h in (1.0, 1.4, 0.6, 1.0):
+                fl.go_to(fl.home[0], fl.home[1], h, hold=4.0, phase='rise')
+        else:   # waypoints / navigate
+            fl.takeoff(waypoints[0][2])
+            errors = fl.follow(waypoints, hold=hold)
+            fl.note(f'max waypoint error {max(errors) * 100:.1f} cm')
+        fl.land()
+    except Abort as e:
+        status = f'ABORTED: {e}'
+    except KeyboardInterrupt:
+        status = 'ABORTED: Ctrl+C'
+    except Exception as e:  # noqa: BLE001 - always disarm, whatever went wrong
+        status = f'ABORTED ({type(e).__name__}): {e}'
+    finally:
+        fl.rc.kill()
+        fl.close_log()
+        if log_path:
+            print(f'[info] CSV: {log_path}')
+        print(f'\n===== MISSION {args.mission.upper()}: {status} =====')
+
+
+if __name__ == '__main__':
+    main()
