@@ -35,7 +35,7 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
 | Path | Contents |
 |---|---|
 | `fly.py` | mission runner (entry point) |
-| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (outer loop), `flight` (missions, safety, logs), `tof`, `planner` |
+| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (outer loop), `flight` (missions, safety, logs), `estimate` (noisy position), `tof`, `planner` |
 | `models/` | `params.json` + `build_model.py` → generated `msqto/model.sdf` (drone + ToF sensors) |
 | `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf` (slalom, pillars, tunnel) |
 | `missions/` | waypoint files (`square.json`, planned `obstacle_course.json`) |
@@ -48,13 +48,12 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
 
 ## Status
 
-* **Validated in Gazebo (26 Oct 2026, original package):** hover, rise and square
-  missions with Betaflight in the loop, position error under 1.5 cm.
-* **Reorganised 29 Oct 2026, verified offline only** (no Gazebo on the authoring
-  machine): the generated model's physics matches the flown model exactly, the
-  outer-loop maths matches the flown version (unit tests), and every mission ran end
-  to end against `tools/stand_in_sim.py` and a Betaflight stand-in. **New and not yet
-  run in Gazebo:** the ToF sensors, the obstacle-course world and the `<include>`-based
-  world loading. Run `fly.py check` and guide 3's ToF check first.
+* **Validated in Gazebo (1 Nov 2026, reorganised code):** `fly.py check`, `hover`,
+  `rise`, `waypoints missions/square.json`, the six ToF sensors, the obstacle-course
+  world, the planned course mission and `navigate` (A* + ToF stop), all with Betaflight
+  in the loop.
+* **Next: roadmap M2** (imperfect position): `fly.py ... --noisy` flies on ground truth
+  with added noise, drift and delay; `tools/plot_flight.py LOG --world WORLD` reports the
+  estimate error and the closest approach to obstacles. See guide 3.
 * Ideal simulation: perfect sensors, ground-truth position, provisional
   mass/inertia/thrust. It validates software, not the aircraft.

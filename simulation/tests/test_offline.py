@@ -174,6 +174,47 @@ class MspFraming(unittest.TestCase):
         server.close()
 
 
+class NoisyPosition(unittest.TestCase):
+    class FakeTruth:
+        """Drone parked at (1, 2, 3); time advances 0.01 s per get()."""
+        def __init__(self):
+            self.t = 0.0
+
+        def start(self):
+            pass
+
+        def get(self):
+            self.t += 0.01
+            return {'t': self.t, 'pos': (1.0, 2.0, 3.0), 'vel': (0.0, 0.0, 0.0)}, 0.0
+
+    def test_no_error_model_is_exact(self):
+        from msqto_sim.estimate import NoiseConfig, NoisyTruth
+        src = NoisyTruth(NoiseConfig(0, 0, 0, 0, 0, 0.0), self.FakeTruth())
+        st, age = src.get()
+        self.assertEqual(st['pos'], (1.0, 2.0, 3.0))
+        self.assertEqual(age, 0.0)
+
+    def test_delay_and_drift(self):
+        from msqto_sim.estimate import NoiseConfig, NoisyTruth
+        src = NoisyTruth(NoiseConfig(noise_xy=0, noise_z=0, drift_xy=0.05, delay_s=0.1),
+                         self.FakeTruth())
+        for _ in range(3000):             # 30 s
+            st, age = src.get()
+        self.assertAlmostEqual(age, 0.1, places=6)
+        self.assertEqual(src.true_state()['pos'], (1.0, 2.0, 3.0))
+        self.assertGreater(math.dist(st['pos'][:2], (1.0, 2.0)), 0.005)   # it wandered
+        self.assertAlmostEqual(st['pos'][2], 3.0)                         # no z drift
+
+
+class ObstacleDistance(unittest.TestCase):
+    def test_box_and_cylinder(self):
+        box = planner.Obstacle('b', 'box', planner.Pose(t=(1, 0, 0.5)), (0.2, 0.4, 1.0))
+        self.assertAlmostEqual(box.distance((1.5, 0, 0.5)), 0.4)
+        self.assertEqual(box.distance((1.0, 0.1, 0.5)), 0.0)
+        cyl = planner.Obstacle('c', 'cylinder', planner.Pose(t=(0, 0, 0.5)), (0.1, 1.0))
+        self.assertAlmostEqual(cyl.distance((0, 0.3, 0.5)), 0.2)
+
+
 class WaypointFiles(unittest.TestCase):
     def test_missions_load(self):
         sys.argv = ['fly.py']
