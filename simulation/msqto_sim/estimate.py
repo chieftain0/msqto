@@ -4,7 +4,8 @@ Flight reads its state through `.start()` and `.get() -> (state, age)`. GroundTr
 (bf_link) is perfect; NoisyTruth wraps it and makes it as bad as a real estimator:
 
   * white noise   every sample jitters (sensor noise)
-  * drift         a slowly wandering offset (random walk), like integrated optical flow
+  * drift         a slowly wandering offset (random walk), like a ToF-only estimate between
+                  walls (no wall in range = nothing to correct it)
   * delay         the drone only sees where it was `delay_s` ago (filter + link latency)
 
 The untouched truth stays available as `.true_state()`, so logs and waypoint errors
@@ -25,7 +26,7 @@ class NoiseConfig:
     noise_z: float = 0.005      # m, white noise on height (down ToF is good)
     drift_xy: float = 0.02      # m/sqrt(s), random-walk drift of the x/y offset
     drift_z: float = 0.0        # m/sqrt(s), random-walk drift of the height offset
-    noise_vel: float = 0.03     # m/s, white noise on velocity (optical flow)
+    noise_vel: float = 0.03     # m/s, white noise on velocity (from differenced ToF ranges)
     delay_s: float = 0.05       # s, latency of the whole estimate
     seed: int = 1               # same seed -> same noise, so runs are comparable
 

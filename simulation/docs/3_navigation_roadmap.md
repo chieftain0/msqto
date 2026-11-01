@@ -1,7 +1,8 @@
 # 3. Waypoints, ToF sensors and navigation
 
 The project goal is autonomous flight through a confined indoor space **without GPS**,
-using six ToF sensors (and later optical flow). This guide covers what is in place
+using only six ToF sensors plus the flight controller's IMU (no optical flow, no
+camera, no GPS). This guide covers what is in place
 now, how each piece works, and a step-by-step roadmap from here to that goal. Each
 step can be tested in simulation before hardware exists.
 
@@ -212,28 +213,50 @@ whether the mission completed. Watch for: drift pushing the real drone into the
 clearance band (the planner assumes 18.5 cm), delay making the position loop
 oscillate (lower `--kd-xy` / `--kp-xy` if so), and noise shaking the sticks.
 Pass: you can state "with X cm drift we still clear the course with margin Y", and
-you know which error (noise, drift or delay) the system is most sensitive to.
+you know which error (noise, drift or delay) the system is most sensitive to. With
+ToF only, drift stands for how far the position wanders while no wall is in range,
+so this result tells M4 how long the drone may fly without seeing a wall.
 
 **M3: Reactive flight without a map.** Corridor centring from ToF alone: target equal
 left/right distances, keep a set distance to the front wall, hold height from the down
-ToF. A simple PD on (left − right) replaces the y position loop. Build a straight
-corridor world to test. Pass: flies a 4 m corridor using only ToF + IMU attitude.
+ToF. A simple PD on (left − right) replaces the y position loop; the derivative
+comes from the filtered change of (left − right), since there is no velocity sensor.
+Build a straight corridor world to test. Pass: flies a 4 m corridor using only ToF +
+IMU attitude.
 
 **M4: State estimation (the core GPS-denied problem).** Replace ground truth with an
-estimate built only from what the real drone will have:
-* height ← down ToF (+ baro), corrected for tilt: `h = range · cos(roll) · cos(pitch)`
-* horizontal velocity ← optical flow (PMW3901-type). In sim, start by generating "flow"
-  from truth velocity ÷ height plus noise. Later use a Gazebo downward camera.
+estimate built only from what the real drone has: **six ToF sensors and the IMU**.
+There is no optical-flow sensor, so nothing measures velocity directly. Velocity and
+position both have to come from ToF ranges to surfaces the drone can see.
+* height ← down ToF, corrected for tilt: `h = range · cos(roll) · cos(pitch)`
 * attitude ← Betaflight's own estimate (`MSP_ATTITUDE`), already available
-* position ← integrate velocity (drifts), then correct with ToF ranges to the known
-  walls of the map (map-based localisation).
+* horizontal position ← ToF ranges to the known walls of the map (map-based
+  localisation). Each side that sees a wall pins one coordinate: left/right fix y in
+  an x-aligned corridor, front/back fix x.
+* horizontal velocity ← change of those ranges over time (filtered, not raw
+  differences: 1 cm noise at 30 Hz is 0.3 m/s of noise per step)
+* prediction between ToF updates ← a motion model from attitude: a tilt θ gives
+  roughly `a = g · tan(θ)` horizontally, minus drag. This drifts within seconds, so
+  it only bridges the gaps between ToF corrections; it cannot replace them.
 
-  Tools: a Kalman filter (EKF) fusing velocity prediction with ToF corrections, or a
-  particle filter (simple to write: thousands of guessed poses, each scored by how well
-  the predicted ToF ranges match the measured ones; resample; repeat). For ray-casting
-  predicted ranges, `planner.Obstacle` already has the geometry. Pass: `navigate` with
-  the estimator instead of truth completes the course. Log estimate vs truth and plot
-  the error.
+  Tools: a particle filter is the natural first choice (thousands of guessed poses,
+  each moved by the motion model, scored by how well the six predicted ToF ranges
+  match the measured ones, then resampled). An EKF works too once the ambiguities
+  below are handled. For ray-casting predicted ranges, `planner.Obstacle` already has
+  the geometry; the 4×4 zones also give the angle of a wall, which helps fix heading.
+
+  **What ToF-only cannot see, and how to live with it:**
+  * along a long featureless wall, or in open space beyond 4 m, one axis has no
+    measurement and drifts at the motion model's rate. The filter should report that
+    (particles spread out), and the drone should slow down there.
+  * make the planner prefer paths that keep walls within range (a cost for cells
+    more than ~3 m from any obstacle), so localisation never goes blind for long.
+  * in symmetric spaces (a corridor looks the same everywhere) the start pose must be
+    known; begin from a known take-off spot.
+
+  Use M2 to set the targets: the drift and delay that M2 showed the course tolerates
+  are the error budget the estimator has to meet. Pass: `navigate` with the estimator
+  instead of truth completes the course. Log estimate vs truth and plot the error.
 
 **M5: Mapping and re-planning.** Build the occupancy grid *from ToF hits* while flying
 (each zone ray marks free cells along it and an occupied cell at its end), re-run A*
@@ -258,4 +281,4 @@ bench with the simulator feeding it.
 | a sensor at a different place/angle | `TOF_SENSORS` in `models/build_model.py` |
 | planner resolution / margin | `plan_path.py --res --margin`, `fly.py navigate --clearance` |
 | a different planning algorithm | `msqto_sim/planner.py` (keep `plan()`'s return shape) |
-| a position estimator | new module in `msqto_sim/` with the same `.start()` / `.get()` as `GroundTruth`. Assign it to `flight.truth` before `preflight()` |
+| a position estimator | new module in `msqto_sim/` with the same `.start()` / `.get()` as `GroundTruth` (and `.true_state()` for logging, like `NoisyTruth`). Pass it as `Flight(..., source=...)` |
