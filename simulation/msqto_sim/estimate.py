@@ -65,6 +65,10 @@ class NoisyTruth:
         c, g = self.cfg, self.rng.gauss
         dt = 0.0 if self.last_t is None else max(0.0, st['t'] - self.last_t)
         self.last_t = st['t']
+        if dt > max(0.5, 2 * self.cfg.delay_s):
+            # Nobody asked for the state for a while (e.g. waiting to arm): what is buffered
+            # is far older than the delay, so start the buffer again from this sample.
+            self.history.clear()
         for i, drift in enumerate((c.drift_xy, c.drift_xy, c.drift_z)):
             self.offset[i] += g(0.0, drift * math.sqrt(dt))
         noise = (c.noise_xy, c.noise_xy, c.noise_z)

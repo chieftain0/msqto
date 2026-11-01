@@ -205,6 +205,17 @@ class NoisyPosition(unittest.TestCase):
         self.assertGreater(math.dist(st['pos'][:2], (1.0, 2.0)), 0.005)   # it wandered
         self.assertAlmostEqual(st['pos'][2], 3.0)                         # no z drift
 
+    def test_pause_between_reads(self):
+        """Flight stops reading while it waits to arm; the next read must not be that old."""
+        from msqto_sim.estimate import NoiseConfig, NoisyTruth
+        truth = self.FakeTruth()
+        src = NoisyTruth(NoiseConfig(delay_s=0.05), truth)
+        for _ in range(10):
+            src.get()
+        truth.t += 3.0                    # 3 s without a read
+        _, age = src.get()
+        self.assertLess(age, 0.3)
+
 
 class ObstacleDistance(unittest.TestCase):
     def test_box_and_cylinder(self):
