@@ -1,7 +1,7 @@
 """Flight: arming, take-off, moving between waypoints, landing, logging, safety.
 
 Every control step (`tick`, 50 Hz):
-  1. read ground truth (position, velocity, attitude) from the bridge
+  1. read the state (ground truth from the bridge, or a noisy/estimated stand-in)
   2. OuterLoop turns the current setpoint into throttle / roll / pitch / yaw sticks
   3. RcSender streams those sticks to Betaflight, which flies the attitude
   4. safety checks, one CSV log row
@@ -43,12 +43,12 @@ class FlightConfig:
 
 
 class Flight:
-    def __init__(self, gains=None, cfg=None, tof=None):
+    def __init__(self, gains=None, cfg=None, tof=None, source=None):
         self.g = gains or Gains()
         self.cfg = cfg or FlightConfig()
         self.dt = 1.0 / self.cfg.rate_hz
         self.rc = RcSender()
-        self.truth = GroundTruth()
+        self.truth = source or GroundTruth()   # anything with .start() and .get()
         self.ctl = OuterLoop(self.g)
         self.tof = tof                  # a tof.ToFArray, or None
         self.mon = None
@@ -70,6 +70,11 @@ class Flight:
         if st is None or age > 0.3:
             raise Abort(f'ground-truth state stale ({age:.2f} s); is Gazebo running with the bridge?')
         return st
+
+    def true_state(self):
+        """Where the drone really is (differs from state() when the source is an estimate)."""
+        true = getattr(self.truth, 'true_state', None)
+        return true() if true else self.state()
 
     def height(self, st):
         return st['pos'][2] - self.ground_z
@@ -129,7 +134,8 @@ class Flight:
     # ------------------------------------------------------------ logging
     COLUMNS = ['t_s', 'phase', 'sp_x', 'sp_y', 'sp_z', 'x', 'y', 'z', 'vx', 'vy', 'vz',
                'roll_deg', 'pitch_deg', 'yaw_deg', 'rc_roll', 'rc_pitch', 'rc_thr', 'rc_yaw', 'armed',
-               'bf_roll', 'bf_pitch', 'bf_yaw'] + [f'tof_{n}' for n in DIRECTIONS]
+               'bf_roll', 'bf_pitch', 'bf_yaw'] + [f'tof_{n}' for n in DIRECTIONS] + \
+              ['true_x', 'true_y', 'true_z']
 
     def open_log(self, name):
         self.cfg.log_dir.mkdir(parents=True, exist_ok=True)
@@ -150,7 +156,8 @@ class Flight:
             f'{st["roll"]:.2f}', f'{st["pitch"]:.2f}', f'{st["yaw"]:.2f}',
             rc[0], rc[1], rc[2], rc[3], int(self.mon.armed),
             self.mon.roll, self.mon.pitch, self.mon.yaw,
-            *(f'{ranges[n]:.3f}' if n in ranges else 'nan' for n in DIRECTIONS)])
+            *(f'{ranges[n]:.3f}' if n in ranges else 'nan' for n in DIRECTIONS),
+            *(f'{v:.4f}' for v in self.true_state()['pos'])])
 
     def close_log(self):
         if self._log_file:
@@ -256,7 +263,8 @@ class Flight:
         # Arrived: park the setpoint exactly on the target with no feed-forward left over.
         self.sp[0], self.sp[1], self.vsp[0], self.vsp[1] = x, y, 0.0, 0.0
         self.asp = [0.0, 0.0]
-        st = self.hold(hold, phase)
+        self.hold(hold, phase)
+        st = self.true_state()
         err = math.dist((st['pos'][0], st['pos'][1], self.height(st)), (x, y, h))
         self.note(f'  reached within {err * 100:.1f} cm')
         return err

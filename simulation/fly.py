@@ -9,6 +9,7 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py rise                       # 1.0 -> 1.4 -> 0.6 -> 1.0 m
   /usr/bin/python3 fly.py waypoints missions/square.json
   /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
+  /usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05   # M2: fly on a noisy, drifting position
 
 Every run writes logs/flight_<mission>_<time>.csv; plot it with tools/plot_flight.py.
 Safety: aborts (throttle cut + disarm) on tilt > 30 deg, stale state, unexpected disarm,
@@ -21,6 +22,7 @@ import math
 from pathlib import Path
 
 from msqto_sim.control import Gains
+from msqto_sim.estimate import NoiseConfig, NoisyTruth
 from msqto_sim.flight import Abort, Flight, FlightConfig
 
 HERE = Path(__file__).resolve().parent
@@ -69,8 +71,11 @@ def main():
     tof.add_argument('--tof', dest='tof', action='store_true', default=None,
                      help='read ToF sensors and stop before obstacles (default for navigate)')
     tof.add_argument('--no-tof', dest='tof', action='store_false')
+    ap.add_argument('--noisy', action='store_true',
+                    help='fly on ground truth made imperfect (noise, drift, delay; options below)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
+    add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
     args = ap.parse_args()
 
     waypoints = None
@@ -87,7 +92,12 @@ def main():
     if use_tof:
         from msqto_sim.tof import ToFArray
         tof_array = ToFArray()
-    fl = Flight(gains, cfg, tof_array)
+    source = None
+    if args.noisy:
+        noise = NoiseConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(NoiseConfig)})
+        source = NoisyTruth(noise)
+        print(f'[info] noisy position: {noise}')
+    fl = Flight(gains, cfg, tof_array, source)
 
     status = 'COMPLETE'
     log_path = None

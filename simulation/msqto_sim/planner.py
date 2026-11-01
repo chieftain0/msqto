@@ -82,6 +82,14 @@ class Obstacle:
         r, length = self.size
         return math.hypot(lx, ly) <= r + grow and abs(lz) <= length / 2 + grow
 
+    def distance(self, p):
+        """Distance (m) from world point p to the shape's surface; 0 if inside."""
+        lx, ly, lz = self.pose.inverse_apply(p)
+        if self.kind == 'box':
+            return math.hypot(*(max(0.0, abs(v) - h) for v, h in zip((lx, ly, lz), self.half_extents())))
+        r, length = self.size
+        return math.hypot(max(0.0, math.hypot(lx, ly) - r), max(0.0, abs(lz) - length / 2))
+
 
 def load_obstacles(world_sdf):
     """All box/cylinder collisions of static models in a world file."""

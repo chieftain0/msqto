@@ -193,10 +193,26 @@ Every one is a change to `msqto_sim/` (Python), not to Gazebo or Betaflight.
 Fly `navigate` through the obstacle course. Pass: completes, no ToF stops, tracking
 error < 5 cm (check with `plot_flight.py --world`).
 
-**M2: Imperfect position.** Make a `NoisyTruth` wrapper around `GroundTruth` that adds
-noise, a 50–100 ms delay and slow drift to position and velocity. Use it in `Flight`.
-Learn how much error the controller and the clearance tolerate. Pass: you can state
-"with X cm drift we still clear the course with margin Y".
+**M2: Imperfect position.** `msqto_sim/estimate.py` has `NoisyTruth`, a wrapper
+around `GroundTruth` that adds white noise, a random-walk drift and a delay to the
+position and velocity the controller sees. `--noisy` turns it on; each part of the
+error model is an option (`fly.py --help`, group "position error model"). The log keeps
+the real position in `true_x/y/z`, and waypoint errors are measured against the truth.
+
+```bash
+/usr/bin/python3 fly.py navigate --noisy                          # defaults: 1 cm noise, 2 cm/sqrt(s) drift, 50 ms delay
+/usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05 --seed 2
+python3 tools/plot_flight.py logs/flight_navigate_<time>.csv --world worlds/obstacle_course.sdf
+```
+
+The plot script prints the estimate-vs-truth error and the closest approach of the
+real drone to any obstacle. Sweep one parameter at a time (drift 0, 0.02, 0.05, 0.1;
+delay 0, 0.05, 0.1, 0.2 s) with 2–3 seeds each, and record closest approach and
+whether the mission completed. Watch for: drift pushing the real drone into the
+clearance band (the planner assumes 18.5 cm), delay making the position loop
+oscillate (lower `--kd-xy` / `--kp-xy` if so), and noise shaking the sticks.
+Pass: you can state "with X cm drift we still clear the course with margin Y", and
+you know which error (noise, drift or delay) the system is most sensitive to.
 
 **M3: Reactive flight without a map.** Corridor centring from ToF alone: target equal
 left/right distances, keep a set distance to the front wall, hold height from the down
