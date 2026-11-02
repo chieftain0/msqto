@@ -60,7 +60,7 @@ def summary(d, world=None):
         px, py, pz = ('true_x', 'true_y', 'true_z') if 'true_x' in d else ('x', 'y', 'z')
         gap, at = min((min(o.distance((d[px][i], d[py][i], d[pz][i])) for o in obstacles), i) for i in flying)
         print(f'closest approach to an obstacle (drone centre, truth): {gap * 100:.1f} cm '
-              f'at t={d["t_s"][at]:.1f} s; arm tips reach ~5 cm further')
+              f'at t={d["t_s"][at]:.1f} s; propeller tips reach 6.5 cm further')
     for name in [k for k in d if k.startswith('tof_')]:
         vals = [v for v in d[name] if not math.isnan(v) and not math.isinf(v)]
         if vals:

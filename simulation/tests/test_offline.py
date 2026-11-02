@@ -230,7 +230,7 @@ class WaypointFiles(unittest.TestCase):
     def test_missions_load(self):
         sys.argv = ['fly.py']
         import fly
-        for path in (SIM / 'missions').glob('*.json'):
+        for path in [*(SIM / 'missions').glob('*.json'), *(SIM / 'missions').glob('*.csv')]:
             frame, points, hold = fly.load_waypoints(path)
             self.assertIn(frame, ('world', 'start'))
             self.assertTrue(all(len(p) == 3 for p in points), path.name)

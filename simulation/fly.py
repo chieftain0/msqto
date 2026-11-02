@@ -8,6 +8,7 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py hover                      # 1.0 m, hold 10 s, land
   /usr/bin/python3 fly.py rise                       # 1.0 -> 1.4 -> 0.6 -> 1.0 m
   /usr/bin/python3 fly.py waypoints missions/square.json
+  /usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3   # CSV x,y,z from the take-off point
   /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
   /usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05   # M2: fly on a noisy, drifting position
 
@@ -16,6 +17,7 @@ Safety: aborts (throttle cut + disarm) on tilt > 30 deg, stale state, unexpected
 or 0.8 m above the highest setpoint. Ctrl+C cuts throttle and disarms.
 """
 import argparse
+import csv
 import dataclasses
 import json
 import math
@@ -29,12 +31,24 @@ HERE = Path(__file__).resolve().parent
 
 
 def load_waypoints(path):
-    """Waypoint file (JSON), e.g. missions/square.json:
+    """Waypoint file, JSON or CSV.
+
+    CSV (e.g. missions/helix.csv): header x,y,z, one waypoint per row, offsets in metres
+    from the take-off point (frame "start"), z = height above the floor, no pause at
+    each waypoint.
+
+    JSON, e.g. missions/square.json:
       frame      "world" (Gazebo coordinates) or "start" (offsets from the take-off point)
       height_m   height for waypoints given as [x, y]
       hold_s     pause at each waypoint (optional)
       waypoints  [[x, y], [x, y, h], ...]
     Returns (frame, [(x, y, h), ...], hold_s)."""
+    if Path(path).suffix.lower() == '.csv':
+        with open(path, newline='') as f:
+            rows = list(csv.DictReader(f))
+        if not rows or not {'x', 'y', 'z'} <= set(rows[0]):
+            raise ValueError(f'{path}: needs a header line x,y,z and at least one row')
+        return 'start', [(float(r['x']), float(r['y']), float(r['z'])) for r in rows], 0.0
     spec = json.loads(Path(path).read_text())
     frame = spec.get('frame', 'world')
     if frame not in ('world', 'start'):
@@ -59,7 +73,7 @@ def add_dataclass_options(parser, cls, skip=()):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('mission', choices=['check', 'hover', 'rise', 'waypoints', 'navigate'])
-    ap.add_argument('file', nargs='?', help='waypoint JSON file (waypoints mission)')
+    ap.add_argument('file', nargs='?', help='waypoint file, .json or .csv (waypoints mission)')
     ap.add_argument('--world', type=Path, default=HERE / 'worlds/obstacle_course.sdf',
                     help='world the navigate planner reads obstacles from')
     ap.add_argument('--goal', type=float, nargs=2, metavar=('X', 'Y'), default=(5.25, 0.0),
@@ -71,6 +85,9 @@ def main():
     tof.add_argument('--tof', dest='tof', action='store_true', default=None,
                      help='read ToF sensors and stop before obstacles (default for navigate)')
     tof.add_argument('--no-tof', dest='tof', action='store_false')
+    ap.add_argument('--z-offset', type=float, default=0.0,
+                    help='waypoints: add this to every waypoint height (m), e.g. when a file starts at z=0')
+    ap.add_argument('--hold', type=float, help='waypoints: pause at each waypoint (s), overrides the file')
     ap.add_argument('--noisy', action='store_true',
                     help='fly on ground truth made imperfect (noise, drift, delay; options below)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
@@ -83,6 +100,13 @@ def main():
         if not args.file:
             ap.error('waypoints needs a file, e.g. missions/square.json')
         frame, waypoints, hold = load_waypoints(args.file)
+        waypoints = [(x, y, h + args.z_offset) for x, y, h in waypoints]
+        if args.hold is not None:
+            hold = args.hold
+        lowest = min(h for _, _, h in waypoints)
+        if lowest < 0.15:
+            ap.error(f'lowest waypoint is {lowest:.2f} m above the floor; the drone cannot fly that low '
+                     f'reliably. Raise it with --z-offset {0.3 - lowest:.2f}')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
 
     gains = Gains(**{f.name: getattr(args, f.name) for f in dataclasses.fields(Gains)})
