@@ -182,6 +182,7 @@ height or position then, so use `rc.kill()` quickly.
 /usr/bin/python3 fly.py rise
 /usr/bin/python3 fly.py waypoints missions/square.json
 /usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth   # fly through, no stops
+/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth --yaw-mode face  # nose along the path
 /usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
 /usr/bin/python3 fly.py navigate --goal 5.25 0       # needs: start_gazebo.sh obstacle_course
 /usr/bin/python3 fly.py --help                       # all options, including every gain
@@ -202,7 +203,7 @@ python3 tools/plot_flight.py logs/flight_navigate_....csv --world worlds/obstacl
 
 For waypoint missions, the mission report gives the Euclidean (3-D) errors, a 3-D
 path, and the control cascade (position error, velocity command vs actual, attitude
-command vs actual, heading):
+command vs actual, heading vs direction of travel):
 
 ```bash
 python3 tools/waypoint_error.py logs/flight_waypoints_<time>.csv missions/helix.csv --z-offset 0.3

@@ -16,6 +16,9 @@ went. Reports:
                      runs this is the arrival error after the hold.
   path deviation     at every log row, the 3-D distance from the drone to the nearest
                      point of the straight-line path through the waypoints.
+  heading            while moving (> 0.1 m/s): the angle between the nose and the direction
+                     of travel (about 0 deg for --yaw-mode face, anything for 'fixed'),
+                     and between the nose and the heading setpoint (how well yaw tracks).
 """
 import argparse
 import csv
@@ -60,6 +63,24 @@ def point_segment(p, a, b):
     return math.dist(p, [a[k] + u * ab[k] for k in range(3)])
 
 
+def wrap(deg):
+    return (deg + 180.0) % 360.0 - 180.0
+
+
+def travel_heading(rows, min_speed=0.1):
+    """(t, direction of travel in deg, nose heading in deg, heading setpoint or None) for
+    each mission row where the drone moves faster than min_speed."""
+    out = []
+    for r in rows:
+        if not r['phase'].startswith('waypoint'):
+            continue
+        vx, vy = float(r['vx']), float(r['vy'])
+        if math.hypot(vx, vy) > min_speed:
+            sp = float(r['yaw_sp']) if r.get('yaw_sp') else None
+            out.append((float(r['t_s']), math.degrees(math.atan2(vy, vx)), float(r['yaw_deg']), sp))
+    return out
+
+
 def analyse(rows, wps):
     pos = positions(rows)
     mission = [(t, ph, p) for t, ph, p in pos if ph.startswith('waypoint')]
@@ -78,8 +99,11 @@ def analyse(rows, wps):
     for (t0, _, p0), (t1, _, p1) in zip(mission, mission[1:]):
         if t1 > t0:
             speed.append(math.dist(p0, p1) / (t1 - t0))
+    heading = travel_heading(rows)
     return {'closest': closest, 'end': end, 'deviation': deviation, 'speed': speed,
-            'duration': mission[-1][0] - mission[0][0]}
+            'duration': mission[-1][0] - mission[0][0],
+            'nose_vs_travel': [abs(wrap(y - tr)) for _, tr, y, _ in heading],
+            'nose_vs_setpoint': [abs(wrap(y - sp)) for _, _, y, sp in heading if sp is not None]}
 
 
 def summary(res):
@@ -94,6 +118,11 @@ def summary(res):
         rms = math.sqrt(sum(v * v for v in d) / len(d))
         lines.append(f'deviation from the straight-line path:  RMS {rms * 100:.1f} cm, max {max(d) * 100:.1f} cm '
                      '(after reaching waypoint 1)')
+    for key, what in (('nose_vs_travel', 'nose vs direction of travel'), ('nose_vs_setpoint', 'nose vs heading setpoint')):
+        h = sorted(res.get(key) or [])
+        if h:
+            lines.append(f'{what + ":":40s} mean {statistics.mean(h):.1f} deg, '
+                         f'95% within {h[int(0.95 * (len(h) - 1))]:.1f} deg, max {h[-1]:.1f} deg (while moving)')
     return '\n'.join(lines)
 
 

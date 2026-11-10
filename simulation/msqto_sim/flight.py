@@ -68,6 +68,7 @@ class Flight:
         self.home = None                # (x, y) world position at start
         self.ground_z = None            # z of base_link when resting on the floor
         self.yaw_sp = None
+        self.yaw_rate_ff = 0.0          # deg/s, how fast yaw_sp is turning (smooth following)
         self.sp = [0.0, 0.0, 0.0]
         self.vsp = [0.0, 0.0, 0.0]
         self.asp = [0.0, 0.0]
@@ -121,7 +122,7 @@ class Flight:
             roll_deg = override.get('roll', roll_deg)
             pitch_deg = override.get('pitch', pitch_deg)
         self.rc.set(throttle=thr, roll=angle_to_stick(roll_deg), pitch=angle_to_stick(pitch_deg),
-                    yaw=self.ctl.heading(self.yaw_sp, st))
+                    yaw=self.ctl.heading(self.yaw_sp, st, self.yaw_rate_ff))
         if self.height(st) > 0.08:
             self.airborne = True
         self.safety(st)
@@ -318,6 +319,7 @@ class Flight:
         fol = WaypointFollower(waypoints, cfg.xy_speed, cfg.xy_accel, cfg.accept_radius,
                                kp_pos=self.g.kp_pos, yaw_mode=cfg.yaw_mode,
                                yaw_tol_deg=cfg.yaw_tol_deg, yaw0=self.yaw_sp, lookahead=cfg.lookahead)
+        fol.max_yaw_rate = self.g.max_yaw_rate
         st = self.state()
         fol.start(st['vel'], (st['pos'][0], st['pos'][1], self.height(st)))
         closest = [math.inf] * n
@@ -354,14 +356,14 @@ class Flight:
                 # Height: move the height setpoint towards the active waypoint's height at
                 # the commanded vertical speed; the height PID tracks it with feed-forward.
                 self._ramp_height(waypoints[active][2], max(abs(vz), 1e-3))
-                self.yaw_sp = cmd.yaw
+                self.yaw_sp, self.yaw_rate_ff = cmd.yaw, cmd.yaw_rate
                 st, _ = self.tick(f'{phase} {active + 1}/{n}')
                 true = self.true_state()
                 p = (true['pos'][0], true['pos'][1], self.height(true))
                 for j in range(max(0, active - 1), min(n, active + 2)):
                     closest[j] = min(closest[j], math.dist(p, waypoints[j]))
         finally:
-            self.vel_cmd = None
+            self.vel_cmd, self.yaw_rate_ff = None, 0.0
         # Last waypoint: park the setpoint on it and let the position loop settle there.
         x, y, h = waypoints[-1]
         self.sp = [x, y, h]

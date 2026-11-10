@@ -52,6 +52,7 @@ Heading is held constant by default (`--yaw-mode fixed`). The drone is symmetric
 it does not need to face where it is going, and the "front" ToF keeps pointing along
 world +x. With `--yaw-mode face` the drone turns on the spot to face each leg before
 flying it, until the heading is within `--yaw-tol-deg` (10°) and has settled.
+(With `--smooth` it turns while flying instead, see below.)
 
 ### Flying through waypoints without stopping (`--smooth`)
 
@@ -74,6 +75,19 @@ together (the 100-point helix took 109 s, never faster than ~0.3 m/s mid-leg).
    per second) that goes straight into the velocity loop; the acceleration
    feed-forward is low-pass filtered so it does not jerk the tilt at each switch.
 
+5. **Heading** (`--yaw-mode face`). The nose points at the steering point, i.e. along
+   the path, the way the drone is about to fly. Not at the active waypoint itself:
+   that direction jumps each time the waypoint switches (by up to 18° on the helix),
+   and it swings round when the drone is close to the waypoint. The rate at which
+   the heading setpoint turns is passed to the yaw loop as a **feed-forward**, so the
+   drone turns with the path (34°/s round the helix at 0.3 m/s) instead of trailing
+   it by 17° (P only: lag = rate / `kp_yaw`). If the nose is more than
+   `--yaw-tol-deg` off (the first corner of the helix, 90°), the speed is scaled by
+   cos(error) so the drone turns before it flies sideways. Seen from the drone, it
+   now flies straight ahead and banks into a steady turn (constant −1° roll on the
+   helix), like an aircraft; with `fixed` it slides sideways and backwards in turn.
+   Why bother on this drone: the front ToF then looks where the drone is going.
+
 In the dry run the helix takes ~56 s instead of 109 s, never drops below 0.27 m/s,
 and stays within ~2 cm of the path (RMS). Measure it in Gazebo with
 `tools/waypoint_error.py`: for smooth runs use **closest approach** (how near the drone
@@ -82,10 +96,19 @@ radius. Smaller `--accept-radius` and `--lookahead` follow the waypoints more ti
 but turn more sharply; larger ones cut corners more but fly more smoothly.
 
 ```bash
-/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth
-/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth --yaw-mode face
+/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth                  # without yaw
+/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth --yaw-mode face  # with yaw
 /usr/bin/python3 fly.py navigate --smooth
 ```
+
+Comparing the two helix runs (dry run; `tools/waypoint_error.py` prints the heading lines):
+
+| | fixed | face |
+|---|---|---|
+| mission time | 56 s | 57 s |
+| closest approach, mean / max | 2.5 / 4.2 cm | 2.6 / 4.2 cm |
+| nose vs direction of travel, mean | 87° (anything) | 1.3° (95 % within 1.6°) |
+| same, P only (no feed-forward) | | 16.5° |
 
 **Waypoint files** (`missions/*.json`):
 

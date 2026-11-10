@@ -26,9 +26,13 @@ Each control step (`step()`):
      `accel` * dt per step. The acceleration feed-forward is that change per step,
      low-pass filtered (time constant `ff_tau`): unfiltered, every small step in the
      command (e.g. the speed limit changing at a switch) became a brief tilt spike.
-  5. heading: 'fixed' keeps the take-off heading; 'face' turns the nose along the
-     path. If the heading is more than `yaw_tol_deg` off, the speed is scaled by
-     cos(heading error) so the drone turns before it flies sideways.
+  5. heading: 'fixed' keeps the take-off heading; 'face' points the nose at the
+     steering point, i.e. along the path, the way the drone is about to fly (not at the
+     active waypoint itself: that direction jumps each time the waypoint switches).
+     The rate at which this heading turns (low-pass filtered, time constant `ff_tau`)
+     is returned as a yaw-rate feed-forward, so the yaw loop turns with the path instead
+     of lagging behind it. If the heading is more than `yaw_tol_deg` off, the speed is
+     scaled by cos(heading error) so the drone turns before it flies sideways.
 
 The velocity command goes to OuterLoop.velocity() (velocity loop + attitude); there is
 no separate position loop while following: steps 1-3 are the position controller. Pure maths with no I/O, so tests/test_offline.py can fly it in a simple
@@ -43,6 +47,7 @@ class Command:
     vel: tuple          # (vx, vy, vz) world m/s
     acc: tuple          # (ax, ay) world m/s^2, feed-forward
     yaw: float          # heading setpoint, deg
+    yaw_rate: float     # how fast the heading setpoint is turning, deg/s (+ = CCW), feed-forward
     index: int          # active waypoint
     dist: float         # Euclidean distance drone -> active waypoint (m)
     done: bool          # last waypoint reached (within final_radius)
@@ -60,6 +65,8 @@ class WaypointFollower:
         self.ff_tau = ff_tau
         self.acc = (0.0, 0.0)               # filtered acceleration feed-forward
         self.yaw_mode, self.yaw_tol, self.yaw_sp = yaw_mode, yaw_tol_deg, yaw0
+        self.yaw_rate = 0.0                 # filtered turn rate of yaw_sp, deg/s
+        self.max_yaw_rate = 60.0            # = control.Gains.max_yaw_rate
         self.index = 0
         self.v = (0.0, 0.0, 0.0)            # last velocity command
         self.origin = None                  # where the first leg starts (drone position)
@@ -146,10 +153,16 @@ class WaypointFollower:
         dist_aim = math.hypot(*g)
 
         # Heading.
+        k = min(1.0, dt / self.ff_tau)
         if self.yaw_mode == 'face':
             hx, hy = (g[0], g[1]) if math.hypot(g[0], g[1]) > 0.02 else (self.v[0], self.v[1])
+            turned = 0.0
             if math.hypot(hx, hy) > 0.02:
-                self.yaw_sp = math.degrees(math.atan2(hy, hx))
+                new_sp = math.degrees(math.atan2(hy, hx))
+                turned = (new_sp - self.yaw_sp + 180.0) % 360.0 - 180.0
+                self.yaw_sp = new_sp
+            rate = max(-self.max_yaw_rate, min(self.max_yaw_rate, turned / dt))
+            self.yaw_rate += (rate - self.yaw_rate) * k
             yaw_err = abs((self.yaw_sp - yaw_deg + 180.0) % 360.0 - 180.0)
             if yaw_err > self.yaw_tol:
                 speed *= max(0.0, math.cos(math.radians(yaw_err)))
@@ -160,8 +173,8 @@ class WaypointFollower:
         step_max = self.accel * dt
         if n > step_max:
             dv = [x * step_max / n for x in dv]
-        new = tuple(self.v[k] + dv[k] for k in range(3))
-        k = min(1.0, dt / self.ff_tau)
+        new = tuple(self.v[i] + dv[i] for i in range(3))
         self.acc = tuple(self.acc[i] + (dv[i] / dt - self.acc[i]) * k for i in range(2))
         self.v = new
-        return Command(new, self.acc, self.yaw_sp, self.index, d, final and d < self.final_radius)
+        return Command(new, self.acc, self.yaw_sp, self.yaw_rate, self.index, d,
+                       final and d < self.final_radius)

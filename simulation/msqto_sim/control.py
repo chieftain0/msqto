@@ -10,7 +10,7 @@ is a cascade of three loops, each feeding the next:
                   Betaflight's ANGLE mode then holds that tilt (its own angle + rate loops)
 
   height error  --PID-->  throttle stick        (more throttle = climb)
-  heading error  --P-->   yaw-rate --> yaw stick
+  heading error  --P-->   yaw-rate (+ feed-forward turn rate) --> yaw stick
 
 `position()` runs all three. `velocity()` starts at the velocity loop, for guidance laws
 that compute their own velocity command (guidance.WaypointFollower).
@@ -58,6 +58,7 @@ class Gains:
     kp_vel: float = 1.6         # (m/s^2) per m/s of velocity error
     ki_vel: float = 0.0         # (m/s^2) per (m/s * s): removes steady velocity error (wind, drag)
     kp_yaw: float = 2.0         # (deg/s) per degree of heading error
+    max_yaw_rate: float = 60.0  # deg/s, limit on the commanded turn rate
     max_acc: float = 2.0        # horizontal acceleration limit, m/s^2
     max_tilt: float = 12.0      # tilt limit, deg
     thr_min_air: float = 1150.0
@@ -128,8 +129,12 @@ class OuterLoop:
         self.att_cmd = (max(-lim, min(lim, roll_deg)), max(-lim, min(lim, pitch_deg)))
         return self.att_cmd
 
-    def heading(self, yaw_sp, st):
-        """Yaw stick (us) that turns towards heading yaw_sp (deg)."""
+    def heading(self, yaw_sp, st, rate_ff=0.0):
+        """Yaw stick (us) that turns towards heading yaw_sp (deg). rate_ff (deg/s, + = CCW)
+        is how fast the setpoint itself is turning: without it a P loop can only follow a
+        steadily turning heading by lagging behind it (lag = turn rate / kp_yaw, e.g.
+        34 deg/s on the helix -> 17 deg)."""
         err = (yaw_sp - st['yaw'] + 180.0) % 360.0 - 180.0   # + : need to turn left (CCW)
-        rate_ccw = max(-60.0, min(60.0, self.g.kp_yaw * err))
+        lim = self.g.max_yaw_rate
+        rate_ccw = max(-lim, min(lim, rate_ff + self.g.kp_yaw * err))
         return RC_MID - rate_to_deflection(rate_ccw) * 500.0  # yaw stick right = clockwise

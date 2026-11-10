@@ -189,7 +189,7 @@ Drones stack loops, each one setting the target of the next faster one:
  ┌───────────┐ velocity ┌───────────┐ tilt angle ┌────────────┐ rotation rate ┌──────────┐ torques ┌───────┐
  │ position P│ ───────> │velocity PI│ ─────────> │ angle loop │ ────────────> │ rate PID │ ──────> │ mixer │ -> 4 motors
  │ height PID│ ─ throttle ────────────────────────────────────────────────────────────────────────> │       │
- │ heading P │ ─ yaw rate ─────────────────────────────────────────────────> │          │         └───────┘
+ │ heading P │ ─ yaw rate + feed-forward ─────────────────────────────────> │          │         └───────┘
  └───────────┘          └───────────┘            └────────────┘               └──────────┘
    position control      velocity control         attitude control (Betaflight ANGLE mode)
 ```
@@ -218,7 +218,10 @@ a second, and its rate loop in a few hundredths.
    Rotate it into the drone's heading, and convert to roll/pitch angles with
    `atan(a / g)`, limited to `max_tilt`. When flying through waypoints
    (`--smooth`), the waypoint follower supplies the velocity command directly.
-4. **Heading:** P on the yaw error gives the yaw rate.
+4. **Heading:** P on the yaw error gives the yaw rate, plus a feed-forward of how
+   fast the heading setpoint itself is turning (`--yaw-mode face` with `--smooth`).
+   Without it a P loop can only follow a steadily turning heading by lagging behind
+   it by turn rate / `kp_yaw` (34°/s ÷ 2 = 17° on the helix).
 5. Convert angles and rates to **stick values**. This needs care, see 1.6 "Rates".
 6. Send the sticks to Betaflight. Run the safety checks and write a log row.
 

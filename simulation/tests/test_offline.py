@@ -243,6 +243,16 @@ class Cascade(unittest.TestCase):
         self.assertAlmostEqual(math.hypot(*ctl.vel_cmd), 0.5)
 
 
+    def test_yaw_rate_feedforward(self):
+        # On heading, a feed-forward turn rate alone sets the yaw stick (deg/s -> stick).
+        RC_MID = bf_link.RC_MID
+        st = {'pos': (0, 0, 1), 'vel': (0, 0, 0), 'roll': 0, 'pitch': 0, 'yaw': 30.0}
+        ctl = OuterLoop(Gains())
+        self.assertAlmostEqual(ctl.heading(30.0, st), RC_MID)
+        self.assertAlmostEqual(ctl.heading(30.0, st, rate_ff=34.0), RC_MID - rate_to_deflection(34.0) * 500)
+        self.assertAlmostEqual(ctl.heading(30.0, st, rate_ff=500.0), ctl.heading(30.0, st, rate_ff=60.0))
+
+
 class Guidance(unittest.TestCase):
     def test_turn_speed(self):
         from msqto_sim.guidance import WaypointFollower
@@ -294,6 +304,19 @@ class DryRun(unittest.TestCase):
         mid = [math.hypot(float(r['vx']), float(r['vy'])) for r in rows
                if r['phase'].startswith('waypoint') and 10 <= int(r['phase'].split()[1].split('/')[0]) <= 90]
         self.assertGreater(min(mid), 0.15)            # never stops between waypoints
+
+    def test_helix_facing_the_path(self):
+        # --yaw-mode face: the nose follows the direction of travel round the helix,
+        # thanks to the yaw-rate feed-forward (P only: ~17 deg behind).
+        sys.path.insert(0, str(SIM / 'tools'))
+        import waypoint_error as we
+        helix = [(float(r['x']), float(r['y']), float(r['z']) + 0.3)
+                 for r in __import__('csv').DictReader(open(SIM / 'missions/helix.csv'))]
+        closest, rows = self.fly(helix, yaw_mode='face')
+        self.assertLess(max(closest), 0.06)
+        err = sorted(abs(we.wrap(y - tr)) for _, tr, y, _ in we.travel_heading(rows))
+        self.assertLess(err[len(err) // 2], 3.0)              # median nose error, deg
+        self.assertLess(err[int(0.9 * len(err))], 5.0)
 
     def test_square_facing_the_path(self):
         closest, rows = self.fly([(1, 0, 1), (1, 1, 1), (0, 1, 1), (0, 0, 1)], yaw_mode='face')

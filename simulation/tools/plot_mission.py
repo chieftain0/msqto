@@ -13,7 +13,8 @@ Writes <log>_mission.png next to the log (and prints tools/waypoint_error.py's n
   velocity loop   commanded vs actual velocity (x and y)
   attitude        commanded vs actual roll and pitch (Gazebo truth), and Betaflight's own
                   estimate: how well Betaflight's ANGLE mode holds the tilt it is asked for
-  heading         heading setpoint vs actual heading (yaw)
+  heading         heading setpoint vs actual heading (yaw), and the direction of travel:
+                  with --yaw-mode face all three lie on top of each other
 
 The velocity/attitude/heading panels need a log from this version of fly.py (columns
 cmd_vx ... yaw_sp); older logs get the first four panels only.
@@ -111,6 +112,13 @@ def main():
         a = fig.add_subplot(nrow, 2, 7)
         a.plot(t, unwrap(col('yaw_sp')), '--', lw=0.8, label='heading setpoint')
         a.plot(t, unwrap(col('yaw_deg')), lw=0.8, label='heading')
+        trav = we.travel_heading(rows)
+        if trav:
+            # Direction of travel, shifted by whole turns to sit next to the heading curve.
+            yaw_u = dict(zip(t, unwrap(col('yaw_deg'))))
+            tt = [p[0] for p in trav]
+            dirs = [yaw_u.get(ti, y) + we.wrap(tr - y) for ti, tr, y, _ in trav]
+            a.plot(tt, dirs, '.', ms=1.5, color='C2', label='direction of travel (> 0.1 m/s)')
         a.set(xlabel='time (s)', ylabel='deg', title='Heading (yaw)')
         a.legend(fontsize=8)
         a.grid(alpha=0.3)
