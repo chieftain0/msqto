@@ -181,6 +181,8 @@ height or position then, so use `rc.kill()` quickly.
 /usr/bin/python3 fly.py hover
 /usr/bin/python3 fly.py rise
 /usr/bin/python3 fly.py waypoints missions/square.json
+/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth   # fly through, no stops
+/usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
 /usr/bin/python3 fly.py navigate --goal 5.25 0       # needs: start_gazebo.sh obstacle_course
 /usr/bin/python3 fly.py --help                       # all options, including every gain
 ```
@@ -197,6 +199,38 @@ height or position then, so use `rc.kill()` quickly.
 python3 tools/plot_flight.py logs/flight_hover_20261030_101500.csv
 python3 tools/plot_flight.py logs/flight_navigate_....csv --world worlds/obstacle_course.sdf
 ```
+
+For waypoint missions, the mission report gives the Euclidean (3-D) errors, a 3-D
+path, and the control cascade (position error, velocity command vs actual, attitude
+command vs actual, heading):
+
+```bash
+python3 tools/waypoint_error.py logs/flight_waypoints_<time>.csv missions/helix.csv --z-offset 0.3
+python3 tools/plot_mission.py   logs/flight_waypoints_<time>.csv missions/helix.csv --z-offset 0.3
+python3 tools/animate_flight.py logs/flight_waypoints_<time>.csv --mission missions/helix.csv --z-offset 0.3
+```
+
+`animate_flight.py` writes an MP4 (needs `sudo apt install ffmpeg`, else a GIF) of the
+drone flying its logged path, 2× real time by default (`--speed`). With ToF data
+(obstacle course), `tools/tof_compare.py LOG --world worlds/obstacle_course.sdf --plot`
+compares each sensor's reading with a ray-traced prediction from the true pose.
+
+**Dry runs without the simulator.** `tools/dry_run.py` runs any `fly.py` mission
+through the real flight code against a crude built-in drone model, on any computer,
+in seconds. Use it to check a mission file or a code change before going to Gazebo;
+its numbers are not Gazebo predictions (no Betaflight, simplified thrust and height
+response, no ToF):
+
+```bash
+python3 tools/dry_run.py waypoints missions/helix.csv --z-offset 0.3 --smooth
+```
+
+**Recording a video of Gazebo.** In the Gazebo window, open the plugin menu (⋮, top
+right), search for **Video recorder**, and use its record button; it saves an MP4
+when you stop. Or record the screen: `ffmpeg -f x11grab -framerate 30 -i $DISPLAY
+gazebo.mp4` (Ctrl+C to stop) or any screen recorder. Start recording, then the
+mission. With headless Gazebo (`HEADLESS=1`) there is no window to record: use
+`animate_flight.py` instead.
 
 How to read the plot: **Tracking error** should stay within a few cm and settle back
 to ~0 at each waypoint. **Attitude** should show clean tilts during moves and ~0 when

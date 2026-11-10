@@ -9,6 +9,8 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py rise                       # 1.0 -> 1.4 -> 0.6 -> 1.0 m
   /usr/bin/python3 fly.py waypoints missions/square.json
   /usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3   # CSV x,y,z from the take-off point
+  /usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth   # fly through, no stops
+  /usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
   /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
   /usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05   # M2: fly on a noisy, drifting position
 
@@ -87,6 +89,9 @@ def main():
     tof.add_argument('--no-tof', dest='tof', action='store_false')
     ap.add_argument('--z-offset', type=float, default=0.0,
                     help='waypoints: add this to every waypoint height (m), e.g. when a file starts at z=0')
+    ap.add_argument('--smooth', action='store_true',
+                    help='waypoints/navigate: fly through the waypoints without stopping; the next '
+                         'waypoint becomes the target within --accept-radius of the current one')
     ap.add_argument('--hold', type=float, help='waypoints: pause at each waypoint (s), overrides the file')
     ap.add_argument('--noisy', action='store_true',
                     help='fly on ground truth made imperfect (noise, drift, delay; options below)')
@@ -156,8 +161,13 @@ def main():
                 fl.go_to(fl.home[0], fl.home[1], h, hold=4.0, phase='rise')
         else:   # waypoints / navigate
             fl.takeoff(waypoints[0][2])
-            errors = fl.follow(waypoints, hold=hold)
-            fl.note(f'max waypoint error {max(errors) * 100:.1f} cm')
+            if args.smooth:
+                errors = fl.follow_smooth(waypoints, hold=hold)
+                fl.note(f'closest approach to each waypoint: mean {sum(errors) / len(errors) * 100:.1f} cm, '
+                        f'max {max(errors) * 100:.1f} cm')
+            else:
+                errors = fl.follow(waypoints, hold=hold)
+                fl.note(f'max waypoint error {max(errors) * 100:.1f} cm')
         fl.land()
     except Abort as e:
         status = f'ABORTED: {e}'

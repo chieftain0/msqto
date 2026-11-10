@@ -185,13 +185,23 @@ forward the setpoint's planned velocity and acceleration (see guide 3).
 Drones stack loops, each one setting the target of the next faster one:
 
 ```
- fly.py, 50 Hz                                 Betaflight, kHz
- ┌──────────────┐   tilt angle   ┌──────────────┐  rotation rate  ┌─────────────┐  torques  ┌───────┐
- │ position PD  │ ─────────────> │ angle loop   │ ──────────────> │ rate PID    │ ───────>  │ mixer │ -> 4 motors
- │ height PID   │ ─ throttle ─────────────────────────────────────────────────────────────> │       │
- │ heading P    │ ─ yaw rate ──────────────────────────────────> │             │           └───────┘
- └──────────────┘                └──────────────┘                 └─────────────┘
+ fly.py, 50 Hz                                                      Betaflight, kHz
+ ┌───────────┐ velocity ┌───────────┐ tilt angle ┌────────────┐ rotation rate ┌──────────┐ torques ┌───────┐
+ │ position P│ ───────> │velocity PI│ ─────────> │ angle loop │ ────────────> │ rate PID │ ──────> │ mixer │ -> 4 motors
+ │ height PID│ ─ throttle ────────────────────────────────────────────────────────────────────────> │       │
+ │ heading P │ ─ yaw rate ─────────────────────────────────────────────────> │          │         └───────┘
+ └───────────┘          └───────────┘            └────────────┘               └──────────┘
+   position control      velocity control         attitude control (Betaflight ANGLE mode)
 ```
+
+The position loop turns the position error into a **velocity command**
+(`kp_pos` × error, plus the setpoint's own velocity, limited to `max_vel`). The
+velocity loop turns the velocity error into an **acceleration** (`kp_vel`, optional
+`ki_vel`), which becomes a tilt angle. Betaflight's attitude control then holds that
+tilt. `fly.py ... --kp-pos 0.9 --kp-vel 1.8` tunes the first two; Betaflight's own
+PIDs tune the attitude loops (guide 2, 2.5). With `ki_vel = 0` this cascade gives
+exactly the same commands as a PD position controller with kp = kp_pos·kp_vel = 1.2
+and kd = kp_vel = 1.6, which is how it was first written and flown.
 
 Rule of thumb: each outer loop must be several times slower than the loop inside it,
 so the inner loop has already settled from the outer loop's point of view. Here the
@@ -202,9 +212,12 @@ a second, and its rate loop in a few hundredths.
 
 1. Read ground truth (position, velocity, attitude) from the bridge.
 2. **Height:** PID on the height error gives the throttle, corrected for tilt.
-3. **Position:** PD on the position error (plus feed-forward) gives the desired
-   horizontal acceleration, limited to `max_acc`. Rotate it into the drone's
-   heading, and convert to roll/pitch angles with `atan(a / g)`, limited to `max_tilt`.
+3. **Position → velocity → attitude:** P on the position error (plus the setpoint's
+   velocity) gives a velocity command; PI on the velocity error (plus the setpoint's
+   acceleration) gives the desired horizontal acceleration, limited to `max_acc`.
+   Rotate it into the drone's heading, and convert to roll/pitch angles with
+   `atan(a / g)`, limited to `max_tilt`. When flying through waypoints
+   (`--smooth`), the waypoint follower supplies the velocity command directly.
 4. **Heading:** P on the yaw error gives the yaw rate.
 5. Convert angles and rates to **stick values**. This needs care, see 1.6 "Rates".
 6. Send the sticks to Betaflight. Run the safety checks and write a log row.

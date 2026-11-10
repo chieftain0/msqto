@@ -82,6 +82,44 @@ class Obstacle:
         r, length = self.size
         return math.hypot(lx, ly) <= r + grow and abs(lz) <= length / 2 + grow
 
+    def raycast(self, origin, direction):
+        """Distance along a ray (world origin, unit direction) to the shape's surface,
+        or None if the ray misses. A ray starting inside returns 0."""
+        o = self.pose.inverse_apply(origin)
+        d = [sum(self.pose.R[k][i] * direction[k] for k in range(3)) for i in range(3)]
+        if self.kind == 'box':
+            t0, t1 = -math.inf, math.inf               # slab method
+            for oi, di, h in zip(o, d, self.half_extents()):
+                if abs(di) < 1e-12:
+                    if abs(oi) > h:
+                        return None
+                    continue
+                a, b = (-h - oi) / di, (h - oi) / di
+                t0, t1 = max(t0, min(a, b)), min(t1, max(a, b))
+            if t0 > t1 or t1 < 0:
+                return None
+            return max(0.0, t0)
+        r, length = self.size
+        hits = []
+        a = d[0] ** 2 + d[1] ** 2                      # side: |o_xy + t d_xy| = r
+        if a > 1e-12:
+            b = 2 * (o[0] * d[0] + o[1] * d[1])
+            c = o[0] ** 2 + o[1] ** 2 - r * r
+            disc = b * b - 4 * a * c
+            if disc >= 0:
+                for t in ((-b - math.sqrt(disc)) / (2 * a), (-b + math.sqrt(disc)) / (2 * a)):
+                    if abs(o[2] + t * d[2]) <= length / 2:
+                        hits.append(t)
+        if abs(d[2]) > 1e-12:                          # end caps
+            for zc in (-length / 2, length / 2):
+                t = (zc - o[2]) / d[2]
+                if math.hypot(o[0] + t * d[0], o[1] + t * d[1]) <= r:
+                    hits.append(t)
+        if self.contains(origin):
+            return 0.0
+        hits = [t for t in hits if t >= 0]
+        return min(hits) if hits else None
+
     def distance(self, p):
         """Distance (m) from world point p to the shape's surface; 0 if inside."""
         lx, ly, lz = self.pose.inverse_apply(p)

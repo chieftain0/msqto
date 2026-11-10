@@ -39,17 +39,53 @@ them has three parts:
 
    The last term is "the fastest you can go and still stop in time", from v² = 2·a·d.
 
-2. **Tracking.** The PD position controller follows the moving setpoint. It is also
-   told the setpoint's velocity and acceleration (**feed-forward**). Without that, the
-   drone lags ~40 cm behind a 0.3 m/s setpoint (kd·v / kp = 1.6 × 0.3 / 1.2), because
-   a PD loop needs an error to produce any output. With it, the lag was ~2–3 cm in
-   offline testing.
+2. **Tracking.** The position and velocity loops (guide 1, 1.4) follow the moving
+   setpoint. They are also told the setpoint's velocity and acceleration
+   (**feed-forward**). Without that, the drone lags ~40 cm behind a 0.3 m/s setpoint
+   (v / kp_pos = 0.3 / 0.75), because a P loop needs an error to produce any output.
+   With it, the lag was ~2–3 cm in offline testing.
 
 3. **Arrival.** At the end of each leg the setpoint parks on the waypoint, the drone
    holds for `hold_s`, and the remaining error is printed (`reached within 0.9 cm`).
 
-Heading is held constant. The drone is symmetric, so it does not need to face where
-it is going. That also keeps the "front" ToF pointing along world +x.
+Heading is held constant by default (`--yaw-mode fixed`). The drone is symmetric, so
+it does not need to face where it is going, and the "front" ToF keeps pointing along
+world +x. With `--yaw-mode face` the drone turns on the spot to face each leg before
+flying it, until the heading is within `--yaw-tol-deg` (10°) and has settled.
+
+### Flying through waypoints without stopping (`--smooth`)
+
+Stopping at every waypoint is precise but slow and jerky when waypoints are close
+together (the 100-point helix took 109 s, never faster than ~0.3 m/s mid-leg).
+`--smooth` uses `guidance.WaypointFollower` instead:
+
+1. **Euclidean switching.** One waypoint is *active*. When the drone's 3-D distance
+   to it, `sqrt(dx² + dy² + dz²)`, drops below `--accept-radius` (8 cm), the next
+   waypoint becomes active. A drone that passes a waypoint without getting that
+   close (it is already nearer the next leg) also moves on, so it never circles back.
+2. **Steering (pure pursuit).** The drone steers towards a point `--lookahead`
+   (15 cm) further along the path than its own nearest point on the path. That
+   point slides smoothly, so the direction of flight turns gradually through each
+   waypoint and the drone is pulled back onto the line if it drifts off.
+3. **Speed.** Cruise at `--xy-speed`, slowing before a corner to
+   `v_turn = speed·(1 + cos θ)/2` (θ = turn angle: 18° on the helix ≈ full speed,
+   90° = half speed, U-turn = stop), and braking to a stop only at the last waypoint.
+4. **Command.** The result is a velocity command (changed by at most `--xy-accel`
+   per second) that goes straight into the velocity loop; the acceleration
+   feed-forward is low-pass filtered so it does not jerk the tilt at each switch.
+
+In the dry run the helix takes ~56 s instead of 109 s, never drops below 0.27 m/s,
+and stays within ~2 cm of the path (RMS). Measure it in Gazebo with
+`tools/waypoint_error.py`: for smooth runs use **closest approach** (how near the drone
+came to each waypoint) and **path deviation**; the end-of-leg error is just the accept
+radius. Smaller `--accept-radius` and `--lookahead` follow the waypoints more tightly
+but turn more sharply; larger ones cut corners more but fly more smoothly.
+
+```bash
+/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth
+/usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth --yaw-mode face
+/usr/bin/python3 fly.py navigate --smooth
+```
 
 **Waypoint files** (`missions/*.json`):
 
@@ -211,7 +247,7 @@ real drone to any obstacle. Sweep one parameter at a time (drift 0, 0.02, 0.05, 
 delay 0, 0.05, 0.1, 0.2 s) with 2–3 seeds each, and record closest approach and
 whether the mission completed. Watch for: drift pushing the real drone into the
 clearance band (the planner assumes 18.5 cm), delay making the position loop
-oscillate (lower `--kd-xy` / `--kp-xy` if so), and noise shaking the sticks.
+oscillate (lower `--kp-vel` / `--kp-pos` if so), and noise shaking the sticks.
 Pass: you can state "with X cm drift we still clear the course with margin Y", and
 you know which error (noise, drift or delay) the system is most sensitive to. With
 ToF only, drift stands for how far the position wanders while no wall is in range,
@@ -281,4 +317,6 @@ bench with the simulator feeding it.
 | a sensor at a different place/angle | `TOF_SENSORS` in `models/build_model.py` |
 | planner resolution / margin | `plan_path.py --res --margin`, `fly.py navigate --clearance` |
 | a different planning algorithm | `msqto_sim/planner.py` (keep `plan()`'s return shape) |
+| how waypoints are flown through (`--smooth`) | `msqto_sim/guidance.py` (`WaypointFollower.step()`) |
+| what the ToF sensors should read from a pose | `msqto_sim/tof_model.py` (`predict()`), `planner.Obstacle.raycast()` |
 | a position estimator | new module in `msqto_sim/` with the same `.start()` / `.get()` as `GroundTruth` (and `.true_state()` for logging, like `NoisyTruth`). Pass it as `Flight(..., source=...)` |

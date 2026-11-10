@@ -7,10 +7,16 @@ Every control step (`tick`, 50 Hz):
   4. safety checks, one CSV log row
 
 Missions only move the setpoint: `self.sp` = [x, y (world, m), height above ground (m)],
-`self.vsp` its velocity and `self.asp` its horizontal acceleration. go_to() slides the
-setpoint along a straight line with a speed profile (accelerate, cruise, brake) so the
-drone is never asked to jump; velocity and acceleration are fed forward so the drone
-tracks the moving point closely instead of lagging behind it.
+`self.vsp` its velocity and `self.asp` its horizontal acceleration. Two ways to fly
+waypoints:
+
+  go_to() / follow()  stop at every waypoint: slides the setpoint along a straight line
+                      with a speed profile (accelerate, cruise, brake), velocity and
+                      acceleration fed forward, then holds. Precise arrival.
+  follow_smooth()     fly through waypoints without stopping: guidance.WaypointFollower
+                      targets each waypoint until the drone is within accept_radius
+                      (Euclidean distance), then the next. It outputs a velocity command
+                      directly (self.vel_cmd), so the position loop is bypassed.
 """
 import csv
 import math
@@ -20,6 +26,7 @@ from pathlib import Path
 
 from .bf_link import RC_HIGH, RC_LOW, RC_MID, BetaflightMonitor, GroundTruth, RcSender
 from .control import Gains, OuterLoop, angle_to_stick
+from .guidance import WaypointFollower
 from .tof import DIRECTIONS, closest_ahead
 
 LOG_DIR = Path(__file__).resolve().parent.parent / 'logs'
@@ -39,6 +46,10 @@ class FlightConfig:
     max_tilt_abort: float = 30.0  # deg
     tof_stop_m: float = 0.10    # stop the setpoint if a ToF facing the motion reads less
     tof_block_s: float = 5.0    # ...and abort if it stays blocked this long
+    accept_radius: float = 0.08  # m, smooth following: next waypoint once this close (3-D)
+    lookahead: float = 0.15     # m, smooth following: steer towards a point this far ahead on the path
+    yaw_mode: str = 'fixed'     # 'fixed' = keep take-off heading, 'face' = nose along the path
+    yaw_tol_deg: float = 10.0   # 'face': heading error allowed before the drone moves on
     log_dir: Path = LOG_DIR
 
 
@@ -50,6 +61,8 @@ class Flight:
         self.rc = RcSender()
         self.truth = source or GroundTruth()   # anything with .start() and .get()
         self.ctl = OuterLoop(self.g)
+        if self.cfg.yaw_mode not in ('fixed', 'face'):
+            raise ValueError(f"yaw_mode must be 'fixed' or 'face', not {self.cfg.yaw_mode!r}")
         self.tof = tof                  # a tof.ToFArray, or None
         self.mon = None
         self.home = None                # (x, y) world position at start
@@ -58,6 +71,7 @@ class Flight:
         self.sp = [0.0, 0.0, 0.0]
         self.vsp = [0.0, 0.0, 0.0]
         self.asp = [0.0, 0.0]
+        self.vel_cmd = None             # (vx, vy): velocity command that replaces the position loop
         self.ceiling = 0.0              # highest commanded height so far
         self.airborne = False
         self.t0 = None
@@ -99,7 +113,10 @@ class Flight:
         thr = self.ctl.altitude(self.ground_z + self.sp[2], self.vsp[2], st, self.dt)
         if thr_cap is not None:
             thr = min(thr, thr_cap)
-        roll_deg, pitch_deg = self.ctl.position(self.sp[:2], st, self.vsp[:2], self.asp)
+        if self.vel_cmd is not None:
+            roll_deg, pitch_deg = self.ctl.velocity(self.vel_cmd, st, self.asp, self.dt)
+        else:
+            roll_deg, pitch_deg = self.ctl.position(self.sp[:2], st, self.vsp[:2], self.asp, self.dt)
         if override:                       # used by the recovery check to force a tilt
             roll_deg = override.get('roll', roll_deg)
             pitch_deg = override.get('pitch', pitch_deg)
@@ -135,11 +152,14 @@ class Flight:
     COLUMNS = ['t_s', 'phase', 'sp_x', 'sp_y', 'sp_z', 'x', 'y', 'z', 'vx', 'vy', 'vz',
                'roll_deg', 'pitch_deg', 'yaw_deg', 'rc_roll', 'rc_pitch', 'rc_thr', 'rc_yaw', 'armed',
                'bf_roll', 'bf_pitch', 'bf_yaw'] + [f'tof_{n}' for n in DIRECTIONS] + \
-              ['true_x', 'true_y', 'true_z']
+              ['true_x', 'true_y', 'true_z', 'yaw_sp', 'cmd_vx', 'cmd_vy', 'cmd_roll', 'cmd_pitch', 'err_3d']
 
     def open_log(self, name):
         self.cfg.log_dir.mkdir(parents=True, exist_ok=True)
-        path = self.cfg.log_dir / f'flight_{name}_{time.strftime("%Y%m%d_%H%M%S")}.csv'
+        stem = f'flight_{name}_{time.strftime("%Y%m%d_%H%M%S")}'
+        path, k = self.cfg.log_dir / f'{stem}.csv', 2
+        while path.exists():                       # two runs in the same second
+            path, k = self.cfg.log_dir / f'{stem}_{k}.csv', k + 1
         self._log_file = path.open('w', newline='')
         self._log = csv.writer(self._log_file)
         self._log.writerow(self.COLUMNS)
@@ -157,7 +177,12 @@ class Flight:
             rc[0], rc[1], rc[2], rc[3], int(self.mon.armed),
             self.mon.roll, self.mon.pitch, self.mon.yaw,
             *(f'{ranges[n]:.3f}' if n in ranges else 'nan' for n in DIRECTIONS),
-            *(f'{v:.4f}' for v in self.true_state()['pos'])])
+            *(f'{v:.4f}' for v in self.true_state()['pos']),
+            f'{self.yaw_sp:.2f}', *(f'{v:.4f}' for v in self.ctl.vel_cmd),
+            *(f'{v:.2f}' for v in self.ctl.att_cmd),
+            # Euclidean distance (3-D) from the drone to the setpoint: in follow_smooth()
+            # the setpoint is the active waypoint, otherwise the moving point being tracked.
+            f'{math.dist((st["pos"][0], st["pos"][1], self.height(st)), self.sp):.4f}'])
 
     def close_log(self):
         if self._log_file:
@@ -229,6 +254,8 @@ class Flight:
         length = math.dist(start, (x, y))
         ux, uy = ((x - start[0]) / length, (y - start[1]) / length) if length > 1e-6 else (0.0, 0.0)
         self.note(f'{phase}: to x={x:+.2f} y={y:+.2f} h={h:.2f} m ({length:.2f} m)')
+        if self.cfg.yaw_mode == 'face' and length > 0.05:
+            self.turn_to(math.degrees(math.atan2(uy, ux)), phase)
         s = v = 0.0                    # distance travelled along the line, setpoint speed
         blocked_since = None
         at_height = False
@@ -268,6 +295,83 @@ class Flight:
         err = math.dist((st['pos'][0], st['pos'][1], self.height(st)), (x, y, h))
         self.note(f'  reached within {err * 100:.1f} cm')
         return err
+
+    def turn_to(self, heading, phase, timeout=8.0):
+        """Turn on the spot until the heading is within yaw_tol_deg (and settled) of `heading`."""
+        self.yaw_sp = heading
+        end = time.monotonic() + timeout
+        inside = 0.0
+        while inside < 0.3:
+            st, _ = self.tick(phase)
+            err = abs((heading - st['yaw'] + 180.0) % 360.0 - 180.0)
+            inside = inside + self.dt if err <= self.cfg.yaw_tol_deg else 0.0
+            if time.monotonic() > end:
+                raise Abort(f'could not turn to heading {heading:.0f} deg (still {err:.0f} deg off)')
+
+    def follow_smooth(self, waypoints, hold=1.0, phase='waypoint'):
+        """Fly through world (x, y, h) waypoints without stopping (guidance.WaypointFollower),
+        then hold on the last one. Returns, per waypoint, the closest the drone came to it
+        (true 3-D Euclidean distance, m)."""
+        cfg = self.cfg
+        n = len(waypoints)
+        self.ceiling = max([self.ceiling] + [h for _, _, h in waypoints])
+        fol = WaypointFollower(waypoints, cfg.xy_speed, cfg.xy_accel, cfg.accept_radius,
+                               kp_pos=self.g.kp_pos, yaw_mode=cfg.yaw_mode,
+                               yaw_tol_deg=cfg.yaw_tol_deg, yaw0=self.yaw_sp, lookahead=cfg.lookahead)
+        st = self.state()
+        fol.start(st['vel'], (st['pos'][0], st['pos'][1], self.height(st)))
+        closest = [math.inf] * n
+        active, blocked_since = -1, None
+        self.note(f'{phase}: following {n} waypoints without stopping '
+                  f'(accept radius {cfg.accept_radius * 100:.0f} cm, yaw {cfg.yaw_mode})')
+        try:
+            while True:
+                st = self.state()
+                cmd = fol.step((st['pos'][0], st['pos'][1], self.height(st)), st['yaw'], self.dt)
+                if cmd.index != active:
+                    active = cmd.index
+                    self.sp[0], self.sp[1] = waypoints[active][:2]
+                if cmd.done:
+                    break
+                vx, vy, vz = cmd.vel
+                ax, ay = cmd.acc
+                if self.tof and math.hypot(vx, vy) > 0.02:
+                    yaw = math.radians(st['yaw'])
+                    ahead = closest_ahead(self.tof.ranges(),
+                                          (vx * math.cos(yaw) + vy * math.sin(yaw),
+                                           -vx * math.sin(yaw) + vy * math.cos(yaw)), min_dot=0.5)
+                    if ahead is not None and ahead < cfg.tof_stop_m:
+                        if blocked_since is None:
+                            blocked_since = time.monotonic()
+                            self.note(f'  ToF: obstacle {ahead:.2f} m ahead, holding')
+                        if time.monotonic() - blocked_since > cfg.tof_block_s:
+                            raise Abort(f'path blocked for {cfg.tof_block_s:.0f} s (ToF {ahead:.2f} m)')
+                        vx = vy = vz = ax = ay = 0.0
+                        fol.start((0.0, 0.0, 0.0))
+                    else:
+                        blocked_since = None
+                self.vel_cmd, self.asp = (vx, vy), [ax, ay]
+                # Height: move the height setpoint towards the active waypoint's height at
+                # the commanded vertical speed; the height PID tracks it with feed-forward.
+                self._ramp_height(waypoints[active][2], max(abs(vz), 1e-3))
+                self.yaw_sp = cmd.yaw
+                st, _ = self.tick(f'{phase} {active + 1}/{n}')
+                true = self.true_state()
+                p = (true['pos'][0], true['pos'][1], self.height(true))
+                for j in range(max(0, active - 1), min(n, active + 2)):
+                    closest[j] = min(closest[j], math.dist(p, waypoints[j]))
+        finally:
+            self.vel_cmd = None
+        # Last waypoint: park the setpoint on it and let the position loop settle there.
+        x, y, h = waypoints[-1]
+        self.sp = [x, y, h]
+        self.vsp = [0.0, 0.0, 0.0]
+        self.asp = [0.0, 0.0]
+        self.hold(hold, f'{phase} {n}/{n}')
+        st = self.true_state()
+        closest[-1] = min(closest[-1], math.dist((st['pos'][0], st['pos'][1], self.height(st)), (x, y, h)))
+        self.note(f'  last waypoint reached within {closest[-1] * 100:.1f} cm')
+        return closest
 
     def follow(self, waypoints, hold=1.0, phase='waypoint'):
         """waypoints: list of world (x, y, h). Returns the list of final errors (m)."""

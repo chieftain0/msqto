@@ -226,6 +226,105 @@ class ObstacleDistance(unittest.TestCase):
         self.assertAlmostEqual(cyl.distance((0, 0.3, 0.5)), 0.2)
 
 
+class Cascade(unittest.TestCase):
+    def test_position_loop_is_velocity_loop_with_p_on_position(self):
+        # position() = velocity() with v_cmd = vel_sp + kp_pos * error (below max_vel).
+        st = {'pos': (0.2, 0.1, 1.0), 'vel': (0.05, -0.1, 0.0), 'roll': 0, 'pitch': 0, 'yaw': 40.0}
+        g = Gains()
+        a = OuterLoop(g).position((0.5, 0.0), st, vel_sp=(0.1, 0.0), acc_sp=(0.2, 0.0))
+        b = OuterLoop(g).velocity((0.1 + g.kp_pos * 0.3, g.kp_pos * -0.1), st, (0.2, 0.0))
+        self.assertAlmostEqual(a[0], b[0])
+        self.assertAlmostEqual(a[1], b[1])
+
+    def test_speed_limit_is_euclidean(self):
+        st = {'pos': (0, 0, 1), 'vel': (0, 0, 0), 'roll': 0, 'pitch': 0, 'yaw': 0}
+        ctl = OuterLoop(Gains(max_vel=0.5))
+        ctl.position((10.0, 10.0), st)
+        self.assertAlmostEqual(math.hypot(*ctl.vel_cmd), 0.5)
+
+
+class Guidance(unittest.TestCase):
+    def test_turn_speed(self):
+        from msqto_sim.guidance import WaypointFollower
+        f = WaypointFollower([(0, 0, 1), (1, 0, 1), (2, 0, 1), (2, 1, 1), (1, 1, 1)], speed=0.4)
+        self.assertAlmostEqual(f.turn_speed(1), 0.4)      # straight on
+        self.assertAlmostEqual(f.turn_speed(2), 0.2)      # 90 deg
+        self.assertAlmostEqual(f.turn_speed(4), 0.0)      # last waypoint: stop
+
+    def test_switches_inside_accept_radius(self):
+        from msqto_sim.guidance import WaypointFollower
+        f = WaypointFollower([(1, 0, 1), (2, 0, 1)], accept_radius=0.1)
+        self.assertEqual(f.step((0.5, 0, 1), 0.0, 0.02).index, 0)
+        self.assertEqual(f.step((0.95, 0, 1), 0.0, 0.02).index, 1)
+
+
+class DryRun(unittest.TestCase):
+    """Flight.follow_smooth() end to end against tools/dry_run.py's simple drone."""
+
+    def fly(self, waypoints, **cfg):
+        import csv as csv_mod
+        import importlib
+        import tempfile
+        sys.path.insert(0, str(SIM / 'tools'))
+        import dry_run
+        from msqto_sim import flight
+        importlib.reload(flight)
+        dry_run.install()
+        with tempfile.TemporaryDirectory() as tmp:
+            fl = flight.Flight(cfg=flight.FlightConfig(log_dir=Path(tmp), **cfg))
+            fl.preflight()
+            path = fl.open_log('test')
+            fl.arm()
+            fl.takeoff(waypoints[0][2])
+            home = fl.home
+            wps = [(home[0] + x, home[1] + y, h) for x, y, h in waypoints]
+            closest = fl.follow_smooth(wps, hold=0.5)
+            fl.land()
+            fl.close_log()
+            with open(path, newline="") as f:
+                rows = list(csv_mod.DictReader(f))
+        importlib.reload(flight)                       # undo the patches for other tests
+        return closest, rows
+
+    def test_helix_without_stopping(self):
+        helix = [(float(r['x']), float(r['y']), float(r['z']) + 0.3)
+                 for r in __import__('csv').DictReader(open(SIM / 'missions/helix.csv'))]
+        closest, rows = self.fly(helix)
+        self.assertLess(max(closest), 0.06)
+        mid = [math.hypot(float(r['vx']), float(r['vy'])) for r in rows
+               if r['phase'].startswith('waypoint') and 10 <= int(r['phase'].split()[1].split('/')[0]) <= 90]
+        self.assertGreater(min(mid), 0.15)            # never stops between waypoints
+
+    def test_square_facing_the_path(self):
+        closest, rows = self.fly([(1, 0, 1), (1, 1, 1), (0, 1, 1), (0, 0, 1)], yaw_mode='face')
+        self.assertLess(max(closest), 0.08)
+        self.assertGreater(max(abs(float(r['yaw_deg'])) for r in rows), 80)   # it turned
+
+
+class RayCast(unittest.TestCase):
+    def test_box_and_cylinder(self):
+        box = planner.Obstacle('b', 'box', planner.Pose(t=(2, 0, 0.5)), (0.2, 1.0, 1.0))
+        self.assertAlmostEqual(box.raycast((0, 0, 0.5), (1, 0, 0)), 1.9)
+        self.assertIsNone(box.raycast((0, 0, 0.5), (-1, 0, 0)))
+        self.assertIsNone(box.raycast((0, 0, 2.0), (1, 0, 0)))          # passes over it
+        cyl = planner.Obstacle('c', 'cylinder', planner.Pose(t=(0, 3, 0.5)), (0.5, 1.0))
+        self.assertAlmostEqual(cyl.raycast((0, 0, 0.5), (0, 1, 0)), 2.5)
+        self.assertAlmostEqual(cyl.raycast((0, 3, 2.0), (0, 0, -1)), 1.0)  # top cap
+
+    def test_tof_prediction(self):
+        from msqto_sim import tof_model
+        wall = planner.Obstacle('w', 'box', planner.Pose(t=(1.5, 0, 1.0)), (0.1, 4.0, 2.0))
+        # 4 x 4 zones: no ray points straight ahead; the nearest zones are 7.5 deg off in
+        # both directions, so a flat surface at distance D reads D / cos^2(7.5 deg).
+        k = math.cos(math.radians(7.5)) ** 2
+        r = tof_model.predict([wall], (0, 0, 0.8), 0, 0, 0)
+        self.assertAlmostEqual(r['front'], (1.45 - 0.036) / k, places=3)   # sensor 3.6 cm forward
+        self.assertAlmostEqual(r['down'], (0.8 - 0.030) / k, places=3)
+        self.assertEqual(r['up'], math.inf)
+        r = tof_model.predict([wall], (0, 0, 0.8), 0, 0, 90)              # turned left: wall on the right
+        self.assertAlmostEqual(r['right'], (1.45 - 0.022) / k, places=3)
+
+
 class WaypointFiles(unittest.TestCase):
     def test_missions_load(self):
         sys.argv = ['fly.py']

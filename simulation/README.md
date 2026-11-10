@@ -35,14 +35,14 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
 | Path | Contents |
 |---|---|
 | `fly.py` | mission runner (entry point) |
-| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (outer loop), `flight` (missions, safety, logs), `estimate` (noisy position), `tof`, `planner` |
+| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (position/velocity/attitude cascade), `guidance` (smooth waypoint following), `flight` (missions, safety, logs), `estimate` (noisy position), `tof`, `tof_model` (ray-traced ToF), `planner` |
 | `models/` | `params.json` + `build_model.py` → generated `msqto/model.sdf` (drone + ToF sensors) |
 | `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf` (slalom, pillars, tunnel) |
-| `missions/` | waypoint files (`square.json`, planned `obstacle_course.json`) |
+| `missions/` | waypoint files (`square.json`, planned `obstacle_course.json`, `helix.csv`) |
 | `bridge/` | `MsqtoBetaflightBridge` Gazebo plugin (C++) |
 | `betaflight/` | reference `eeprom.bin` config, required `scheduler_fix.patch` |
 | `scripts/` | `start_betaflight.sh`, `start_gazebo.sh` |
-| `tools/` | `bf_cli.py`, `ground_test.py`, `plan_path.py`, `plot_flight.py`, `stand_in_sim.py` |
+| `tools/` | `bf_cli.py`, `ground_test.py`, `plan_path.py`, `plot_flight.py`, `stand_in_sim.py`, `dry_run.py`, `waypoint_error.py`, `plot_mission.py`, `animate_flight.py`, `tof_compare.py` |
 | `tests/` | offline checks: `python3 -m unittest discover -s tests` |
 | `archive/` | earlier stages (X3 baseline, velocity-control v1, Betaflight bring-up) |
 

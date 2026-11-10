@@ -1,11 +1,19 @@
 """Outer-loop control: turns position/height/heading errors into RC stick values.
 
 Betaflight (inner loop, ~1-8 kHz) holds the ATTITUDE we ask for in ANGLE mode.
-This outer loop (50 Hz) decides which attitude and throttle to ask for:
+This outer loop (50 Hz) decides which attitude and throttle to ask for. Horizontally it
+is a cascade of three loops, each feeding the next:
+
+  position loop   position error (m)      --P-->   velocity command (m/s), speed-limited
+  velocity loop   velocity error (m/s)    --PI-->  acceleration command (m/s^2)
+  attitude        acceleration            --atan-> tilt angle --> roll/pitch sticks;
+                  Betaflight's ANGLE mode then holds that tilt (its own angle + rate loops)
 
   height error  --PID-->  throttle stick        (more throttle = climb)
-  position error --PD-->  desired acceleration --> tilt angle --> roll/pitch sticks
   heading error  --P-->   yaw-rate --> yaw stick
+
+`position()` runs all three. `velocity()` starts at the velocity loop, for guidance laws
+that compute their own velocity command (guidance.WaypointFollower).
 
 All positions are in the ENU world frame (x east/forward, y north/left, z up).
 """
@@ -45,8 +53,10 @@ class Gains:
     kp_z: float = 130.0         # us of throttle per metre of height error
     ki_z: float = 40.0          # us per (metre * second): removes steady height error
     kd_z: float = 100.0         # us per m/s of vertical speed error: damping
-    kp_xy: float = 1.2          # (m/s^2) per metre of position error
-    kd_xy: float = 1.6          # (m/s^2) per m/s of velocity error
+    kp_pos: float = 0.75        # (m/s) of velocity command per metre of position error
+    max_vel: float = 1.0        # m/s, limit on the commanded horizontal speed
+    kp_vel: float = 1.6         # (m/s^2) per m/s of velocity error
+    ki_vel: float = 0.0         # (m/s^2) per (m/s * s): removes steady velocity error (wind, drag)
     kp_yaw: float = 2.0         # (deg/s) per degree of heading error
     max_acc: float = 2.0        # horizontal acceleration limit, m/s^2
     max_tilt: float = 12.0      # tilt limit, deg
@@ -54,13 +64,24 @@ class Gains:
     thr_max: float = 1850.0
 
 
+def limit_norm(x, y, limit):
+    """Scale (x, y) down to length `limit` if longer, keeping its direction."""
+    n = math.hypot(x, y)
+    return (x * limit / n, y * limit / n) if n > limit else (x, y)
+
+
 class OuterLoop:
     def __init__(self, gains: Gains):
         self.g = gains
         self.iz = 0.0
+        self.iv = [0.0, 0.0]            # velocity-loop integral (m/s^2)
+        # Last commands, kept for logging: velocity (m/s), roll/pitch (deg).
+        self.vel_cmd = (0.0, 0.0)
+        self.att_cmd = (0.0, 0.0)
 
     def reset(self):
         self.iz = 0.0
+        self.iv = [0.0, 0.0]
 
     def altitude(self, z_sp, vz_sp, st, dt):
         """Throttle (us) to reach height z_sp (m) with vertical speed vz_sp (m/s)."""
@@ -74,24 +95,38 @@ class OuterLoop:
         thr = RC_LOW + (thr - RC_LOW) / max(0.7, tilt)
         return max(g.thr_min_air, min(g.thr_max, thr))
 
-    def position(self, xy_sp, st, vel_sp=(0.0, 0.0), acc_sp=(0.0, 0.0)):
+    def position(self, xy_sp, st, vel_sp=(0.0, 0.0), acc_sp=(0.0, 0.0), dt=0.02):
         """Roll and pitch angles (deg) that track a setpoint at xy_sp moving with
-        velocity vel_sp and acceleration acc_sp. The PD terms correct errors; the
-        feed-forward terms (vel_sp, acc_sp) do what the setpoint is known to be doing."""
+        velocity vel_sp and acceleration acc_sp. Position loop: the error in metres
+        becomes a velocity command on top of the setpoint's own velocity (feed-forward),
+        limited to max_vel in magnitude (Euclidean, so diagonal moves are not faster)."""
         g = self.g
-        ax = acc_sp[0] + g.kp_xy * (xy_sp[0] - st['pos'][0]) + g.kd_xy * (vel_sp[0] - st['vel'][0])
-        ay = acc_sp[1] + g.kp_xy * (xy_sp[1] - st['pos'][1]) + g.kd_xy * (vel_sp[1] - st['vel'][1])
-        amag = math.hypot(ax, ay)
-        if amag > g.max_acc:
-            ax, ay = ax * g.max_acc / amag, ay * g.max_acc / amag
-        # World acceleration -> body forward/left using the current heading.
+        vx = vel_sp[0] + g.kp_pos * (xy_sp[0] - st['pos'][0])
+        vy = vel_sp[1] + g.kp_pos * (xy_sp[1] - st['pos'][1])
+        vx, vy = limit_norm(vx, vy, g.max_vel)
+        return self.velocity((vx, vy), st, acc_sp, dt)
+
+    def velocity(self, vel_cmd, st, acc_ff=(0.0, 0.0), dt=0.02):
+        """Velocity loop + attitude: roll and pitch angles (deg) that make the drone fly
+        at vel_cmd (world m/s). acc_ff is the acceleration the command is known to have."""
+        g = self.g
+        self.vel_cmd = tuple(vel_cmd)
+        ev = [vel_cmd[i] - st['vel'][i] for i in range(2)]
+        for i in range(2):
+            self.iv[i] = max(-0.5, min(0.5, self.iv[i] + g.ki_vel * ev[i] * dt))
+        ax = acc_ff[0] + g.kp_vel * ev[0] + self.iv[0]
+        ay = acc_ff[1] + g.kp_vel * ev[1] + self.iv[1]
+        ax, ay = limit_norm(ax, ay, g.max_acc)
+        # Attitude: world acceleration -> body forward/left using the current heading,
+        # then the tilt that produces it (a = g * tan(tilt)).
         yaw = math.radians(st['yaw'])
         fwd = ax * math.cos(yaw) + ay * math.sin(yaw)
         left = -ax * math.sin(yaw) + ay * math.cos(yaw)
         pitch_deg = math.degrees(math.atan2(fwd, G))     # nose down -> accelerate forward
         roll_deg = math.degrees(math.atan2(-left, G))    # roll right -> accelerate right (-left)
         lim = g.max_tilt
-        return max(-lim, min(lim, roll_deg)), max(-lim, min(lim, pitch_deg))
+        self.att_cmd = (max(-lim, min(lim, roll_deg)), max(-lim, min(lim, pitch_deg)))
+        return self.att_cmd
 
     def heading(self, yaw_sp, st):
         """Yaw stick (us) that turns towards heading yaw_sp (deg)."""
