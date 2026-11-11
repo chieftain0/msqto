@@ -26,7 +26,11 @@ DIRECTIONS = {
 
 class ToFArray:
     def __init__(self, topic_prefix='/msqto/tof'):
-        os.environ.setdefault('GZ_PARTITION', 'msqto')   # must match scripts/start_gazebo.sh
+        # Must match scripts/start_gazebo.sh, which always uses "msqto". A different value
+        # left in the shell (e.g. from a test) would make every sensor look silent.
+        if os.environ.get('GZ_PARTITION', 'msqto') != 'msqto':
+            print(f"[info] GZ_PARTITION was {os.environ['GZ_PARTITION']!r}; using 'msqto' like start_gazebo.sh")
+        os.environ['GZ_PARTITION'] = 'msqto'
         from gz.transport import Node                    # imported here so the rest works without Gazebo
         from gz.msgs.laserscan_pb2 import LaserScan
         self.node = Node()                               # keep a reference or the subscriptions stop
