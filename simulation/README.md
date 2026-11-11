@@ -35,14 +35,14 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
 | Path | Contents |
 |---|---|
 | `fly.py` | mission runner (entry point) |
-| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (position/velocity/attitude cascade), `guidance` (smooth waypoint following), `flight` (missions, safety, logs), `estimate` (noisy position), `tof`, `tof_model` (ray-traced ToF), `planner` |
+| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (position/velocity/attitude cascade), `guidance` (smooth waypoint following), `flight` (missions, safety, logs), `estimate` (noisy position), `tof_estimate` (position from ToF + IMU only), `tof`, `tof_model` (ray-traced ToF), `planner` |
 | `models/` | `params.json` + `build_model.py` → generated `msqto/model.sdf` (drone + ToF sensors) |
-| `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf` (slalom, pillars, tunnel) |
+| `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf` (slalom, pillars, tunnel), `corridor.sdf` (1 m × 6 m, for ToF-only flight) |
 | `missions/` | waypoint files (`square.json`, planned `obstacle_course.json`, `helix.csv`) |
 | `bridge/` | `MsqtoBetaflightBridge` Gazebo plugin (C++) |
 | `betaflight/` | reference `eeprom.bin` config, required `scheduler_fix.patch` |
 | `scripts/` | `start_betaflight.sh`, `start_gazebo.sh` |
-| `tools/` | `bf_cli.py`, `ground_test.py`, `plan_path.py`, `plot_flight.py`, `stand_in_sim.py`, `dry_run.py`, `waypoint_error.py`, `plot_mission.py`, `animate_flight.py`, `tof_compare.py` |
+| `tools/` | `bf_cli.py`, `ground_test.py`, `plan_path.py`, `plot_flight.py`, `stand_in_sim.py`, `dry_run.py`, `waypoint_error.py`, `plot_mission.py`, `animate_flight.py`, `tof_compare.py`, `plot_estimate.py` |
 | `tests/` | offline checks: `python3 -m unittest discover -s tests` |
 | `archive/` | earlier stages (X3 baseline, velocity-control v1, Betaflight bring-up) |
 
@@ -52,8 +52,11 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
   `rise`, `waypoints missions/square.json`, the six ToF sensors, the obstacle-course
   world, the planned course mission and `navigate` (A* + ToF stop), all with Betaflight
   in the loop.
-* **Next: roadmap M2** (imperfect position): `fly.py ... --noisy` flies on ground truth
+* **Roadmap M2** (imperfect position): `fly.py ... --noisy` flies on ground truth
   with added noise, drift and delay; `tools/plot_flight.py LOG --world WORLD` reports the
   estimate error and the closest approach to obstacles. See guide 3.
+* **Roadmap M3** (position from ToF + IMU only, no ground truth): `fly.py ... --estimator
+  tof` in `worlds/corridor.sdf`; passes in the dry run (1–2 cm RMS), to be flown in
+  Gazebo. `tools/plot_estimate.py LOG` compares the estimate with the truth. See guide 3.
 * Ideal simulation: perfect sensors, ground-truth position, provisional
   mass/inertia/thrust. It validates software, not the aircraft.

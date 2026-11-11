@@ -5,6 +5,7 @@ computer (Mac included) and writes the same CSV log as a real run.
 
   python3 tools/dry_run.py waypoints missions/helix.csv --z-offset 0.3 --smooth
   python3 tools/dry_run.py waypoints missions/square.json --yaw-mode face
+  python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
   (any fly.py mission and options; logs go to logs/ as usual)
 
 The drone model is deliberately crude: a point mass that tilts towards the commanded
@@ -13,7 +14,12 @@ to throttle (hover at 1640 us), linear drag, and the same stick/rate maps as the
 Betaflight config. Use it to check that a mission, a guidance change or a plot works
 before spending time in Gazebo. Its numbers are NOT predictions of the Gazebo results:
 in particular its height response is cruder than Gazebo's (it overshoots take-off by
-~15 cm), and there are no ToF sensors.
+~15 cm).
+
+ToF sensors are simulated by ray-casting the world file given with --world (default
+worlds/obstacle_course.sdf) with tof_model.predict(): 4 x 4 zones, 30 Hz, 1 cm noise,
+like Gazebo's gpu_lidar. Not modelled: the sensor reading the floor from below when the
+drone stands on it, rendering artefacts, and timing jitter.
 """
 import math
 import sys
@@ -83,6 +89,53 @@ def stick_to_angle(us):
     return ANGLE_LIMIT_DEG * rate / RATE_MAX_DPS
 
 
+class SimToF:
+    """Stands in for tof.ToFArray: zone ranges ray-cast from the drone's true pose."""
+
+    def __init__(self, drone, world, rate_hz=30.0, noise=0.01, seed=3):
+        import random
+        from msqto_sim import planner, tof_model
+        self.drone, self.model = drone, tof_model
+        self.obstacles = [o for o in planner.load_obstacles(world) if not o.name.startswith('ground/')]
+        self.period, self.noise = 1.0 / rate_hz, noise
+        self.rng = random.Random(seed)
+        self.count, self.next_t, self.zones = 0, 0.0, {}
+
+    def _update(self):
+        if self.drone.t + 1e-9 < self.next_t:
+            return
+        self.next_t = self.drone.t + self.period
+        d = self.drone
+        exact = self.model.predict(self.obstacles, d.p, d.roll, d.pitch, d.yaw, zones=True)
+        lo, hi = self.model.PARAMS['min_range_m'], self.model.PARAMS['max_range_m']
+        self.zones = {}
+        for name, ranges in exact.items():
+            noisy = []
+            for r in ranges:
+                if math.isfinite(r):
+                    r += self.rng.gauss(0.0, self.noise)
+                    r = -math.inf if r < lo else (math.inf if r > hi else r)
+                noisy.append(r)
+            self.zones[name] = noisy
+        self.count += 1
+
+    def frames(self, max_age=0.5):
+        self._update()
+        return {n: (self.count, list(z)) for n, z in self.zones.items()}
+
+    def ranges(self, max_age=0.5):
+        self._update()
+        return {n: (0.0 if min(z) == -math.inf else min(z)) for n, z in self.zones.items()}
+
+    def zone_grid(self, name):
+        z = self.frames().get(name)
+        n = self.model.PARAMS['zones_per_side']
+        return [z[1][r * n:(r + 1) * n] for r in range(n)] if z else None
+
+    def wait(self, timeout=5.0):
+        return bool(self.frames())
+
+
 class SimClock:
     """Replaces the `time` module inside flight.py: sleeping advances the simulation."""
 
@@ -139,8 +192,10 @@ class OfflineRc:
         self.set(throttle=1000, roll=1500, pitch=1500, yaw=1500, arm=1000)
 
 
-def install():
-    """Patch msqto_sim.flight so Flight() runs against the simulated drone. Returns the drone."""
+def install(world=None):
+    """Patch msqto_sim so Flight() runs against the simulated drone (and its ToF sensors,
+    ray-cast in `world`). Returns the drone."""
+    from msqto_sim import bf_link, tof
     rc = OfflineRc()
     drone = SimDrone(rc)
     clock = SimClock(drone)
@@ -148,14 +203,29 @@ def install():
     flight_mod.RcSender = lambda: rc
     flight_mod.GroundTruth = lambda: drone
     flight_mod.BetaflightMonitor = lambda: FakeMonitor(rc, drone)
+    _ORIGINAL.setdefault('GroundTruth', bf_link.GroundTruth)
+    _ORIGINAL.setdefault('ToFArray', tof.ToFArray)
+    bf_link.GroundTruth = lambda: drone                # used by estimators built outside Flight
+    world = world or Path(__file__).resolve().parent.parent / 'worlds/obstacle_course.sdf'
+    tof.ToFArray = lambda: SimToF(drone, world)
     return drone
 
 
+_ORIGINAL = {}
+
+
+def uninstall():
+    """Undo install() (tests): reload msqto_sim.flight and restore the patched classes."""
+    import importlib
+    from msqto_sim import bf_link, tof
+    importlib.reload(flight_mod)
+    if _ORIGINAL:
+        bf_link.GroundTruth, tof.ToFArray = _ORIGINAL['GroundTruth'], _ORIGINAL['ToFArray']
+
+
 def main():
-    install()
-    if ('--tof' in sys.argv or 'navigate' in sys.argv) and '--no-tof' not in sys.argv:
-        sys.argv = [a for a in sys.argv if a != '--tof'] + ['--no-tof']
-        print('[dry run] ToF sensors are not simulated: flying with --no-tof')
+    world = sys.argv[sys.argv.index('--world') + 1] if '--world' in sys.argv else None
+    install(world)
     import fly
     print('[dry run] simple simulated drone, no Betaflight/Gazebo; not a prediction of Gazebo results')
     fly.main()

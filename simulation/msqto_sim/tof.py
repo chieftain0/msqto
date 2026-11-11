@@ -33,6 +33,7 @@ class ToFArray:
         self.lock = threading.Lock()
         self.zones = {}     # name -> list of N*N ranges (m)
         self.stamp = {}     # name -> time.monotonic() of the last message
+        self.count = {}     # name -> number of messages received (tells a new frame from an old one)
         for name in DIRECTIONS:
             topic = f'{topic_prefix}/{name}'
             if not self.node.subscribe(LaserScan, topic, self._callback(name)):
@@ -43,6 +44,7 @@ class ToFArray:
             with self.lock:
                 self.zones[name] = list(msg.ranges)
                 self.stamp[name] = time.monotonic()
+                self.count[name] = self.count.get(name, 0) + 1
         return on_scan
 
     def ranges(self, max_age=0.5):
@@ -56,6 +58,14 @@ class ToFArray:
                     closest = min(zones)
                     out[name] = 0.0 if closest == -math.inf else closest
         return out
+
+    def frames(self, max_age=0.5):
+        """{name: (frame number, [N*N zone ranges])} for sensors heard from within max_age s.
+        The frame number changes with every new message (tof_estimate uses it)."""
+        now = time.monotonic()
+        with self.lock:
+            return {n: (self.count[n], list(z)) for n, z in self.zones.items()
+                    if now - self.stamp[n] <= max_age and z}
 
     def zone_grid(self, name):
         """Latest N x N zone distances of one sensor as a list of rows, or None."""

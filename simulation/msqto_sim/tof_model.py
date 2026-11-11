@@ -8,8 +8,10 @@ does. Uses:
 
   * checking the Gazebo sensors: measured vs predicted from the true pose
     (tools/tof_compare.py); a large difference means a wrong mounting pose or frame
-  * position estimation (roadmap M4): a particle filter scores each guessed pose by
+  * position estimation: tof_estimate.py uses sensor_rays() to turn each zone reading
+    into a 3-D hit point; a map-based filter (roadmap M4) would score guessed poses by
     how well predict() at that pose matches the real readings
+  * the dry run (tools/dry_run.py) uses predict() to simulate the sensors
 
 Gazebo conventions are kept: +inf = nothing within max range, -inf = closer than min.
 """
@@ -58,19 +60,28 @@ def cast(obstacles, origin, direction, floor_z=0.0):
     return best if best <= PARAMS['max_range_m'] else math.inf
 
 
-def predict(obstacles, pos, roll_deg, pitch_deg, yaw_deg, floor_z=0.0, zones=False):
-    """Predicted readings for a drone at world `pos` (base_link) with the given attitude.
-    Returns {name: closest zone} (what tof.ToFArray.ranges() reports), or
-    {name: [N*N zone ranges]} with zones=True."""
+def sensor_rays(roll_deg, pitch_deg, yaw_deg):
+    """{name: (offset, [unit ray directions])} in WORLD axes for a drone with this attitude.
+    offset = the sensor's position relative to base_link; ray k is zone k (row by row)."""
     body = _rpy_matrix(*(math.radians(a) for a in (roll_deg, pitch_deg, yaw_deg)))
     rays = zone_directions()
     out = {}
     for name, (xyz, rpy) in SENSORS.items():
         mount = _rpy_matrix(*rpy)
-        origin = [pos[i] + sum(body[i][k] * xyz[k] for k in range(3)) for i in range(3)]
+        offset = [sum(body[i][k] * xyz[k] for k in range(3)) for i in range(3)]
         R = [[sum(body[i][m] * mount[m][j] for m in range(3)) for j in range(3)] for i in range(3)]
-        ranges = [cast(obstacles, origin, [sum(R[i][k] * d[k] for k in range(3)) for i in range(3)], floor_z)
-                  for d in rays]
+        out[name] = (offset, [[sum(R[i][k] * d[k] for k in range(3)) for i in range(3)] for d in rays])
+    return out
+
+
+def predict(obstacles, pos, roll_deg, pitch_deg, yaw_deg, floor_z=0.0, zones=False):
+    """Predicted readings for a drone at world `pos` (base_link) with the given attitude.
+    Returns {name: closest zone} (what tof.ToFArray.ranges() reports), or
+    {name: [N*N zone ranges]} with zones=True."""
+    out = {}
+    for name, (offset, dirs) in sensor_rays(roll_deg, pitch_deg, yaw_deg).items():
+        origin = [pos[i] + offset[i] for i in range(3)]
+        ranges = [cast(obstacles, origin, d, floor_z) for d in dirs]
         if zones:
             out[name] = ranges
         else:

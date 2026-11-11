@@ -293,7 +293,7 @@ class DryRun(unittest.TestCase):
             fl.close_log()
             with open(path, newline="") as f:
                 rows = list(csv_mod.DictReader(f))
-        importlib.reload(flight)                       # undo the patches for other tests
+        dry_run.uninstall()                            # undo the patches for other tests
         return closest, rows
 
     def test_helix_without_stopping(self):
@@ -322,6 +322,79 @@ class DryRun(unittest.TestCase):
         closest, rows = self.fly([(1, 0, 1), (1, 1, 1), (0, 1, 1), (0, 0, 1)], yaw_mode='face')
         self.assertLess(max(closest), 0.08)
         self.assertGreater(max(abs(float(r['yaw_deg'])) for r in rows), 80)   # it turned
+
+
+class ToFEstimation(unittest.TestCase):
+    """msqto_sim.tof_estimate against tools/dry_run.py's ray-cast ToF sensors."""
+
+    def setUp(self):
+        sys.path.insert(0, str(SIM / 'tools'))
+        import dry_run
+        self.dry_run = dry_run
+
+    def tearDown(self):
+        self.dry_run.uninstall()
+
+    def test_walls_at_take_off(self):
+        # Drone on the floor 10 cm left of the corridor's centre line.
+        from msqto_sim.tof_estimate import ToFEstimator
+        drone = self.dry_run.install(SIM / 'worlds/corridor.sdf')
+        drone.p[1] = 0.10
+        est = ToFEstimator(self.dry_run.SimToF(drone, SIM / 'worlds/corridor.sdf'), imu=drone)
+        st, _ = est.get()
+        self.assertAlmostEqual(st['pos'][0], 0.0, places=3)           # x = 0 at take-off
+        self.assertAlmostEqual(st['pos'][1], 0.10, delta=0.01)        # y from the centre line
+        self.assertAlmostEqual(st['pos'][2], 0.029, delta=0.01)
+        walls = sorted((a, round(c, 1)) for _, a, c in est.walls())
+        # floor, back wall 0.5 m behind, side walls at +-0.5: and no phantom wall ahead
+        self.assertEqual(walls, [('x', -0.5), ('y', -0.5), ('y', 0.5), ('z', 0.0)])
+
+    def fly_corridor(self, yaw_error_deg=0.0):
+        import csv as csv_mod
+        import tempfile
+        from msqto_sim import flight, tof
+        from msqto_sim.tof_estimate import ToFEstimator
+        world = SIM / 'worlds/corridor.sdf'
+        drone = self.dry_run.install(world)
+
+        class Imu:                         # the IMU's heading can be off by a few degrees
+            def start(self):
+                pass
+
+            def get(self):
+                st, age = drone.get()
+                return dict(st, yaw=st['yaw'] + yaw_error_deg), age
+
+        tof_array = tof.ToFArray()
+        est = ToFEstimator(tof_array, imu=Imu())
+        est.true_state = lambda: drone.get()[0]
+        spec = json.loads((SIM / 'missions/corridor.json').read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            fl = flight.Flight(cfg=flight.FlightConfig(log_dir=Path(tmp)), tof=tof_array, source=est)
+            fl.preflight()
+            path = fl.open_log('test')
+            fl.arm()
+            fl.takeoff(spec['height_m'])
+            fl.follow([(w[0], w[1], w[2] if len(w) == 3 else spec['height_m']) for w in spec['waypoints']], hold=0.5)
+            fl.land()
+            fl.close_log()
+            with open(path, newline='') as f:
+                rows = [r for r in csv_mod.DictReader(f) if r['phase'] not in ('takeoff', 'land')]
+        err = [math.dist([float(r[k]) for k in 'xyz'], [float(r['true_' + k]) for k in 'xyz']) for r in rows]
+        wall_gap = min(0.5 - abs(float(r['true_y'])) for r in rows)
+        return math.sqrt(sum(e * e for e in err) / len(err)), max(err), wall_gap
+
+    def test_corridor_on_tof_only(self):
+        rms, worst, gap = self.fly_corridor()
+        self.assertLess(rms, 0.03)
+        self.assertLess(worst, 0.08)
+        self.assertGreater(gap, 0.25)      # never strayed towards a side wall
+
+    def test_corridor_with_yaw_error(self):
+        # 3 deg of heading error: no phantom walls, the estimate stays within a few cm.
+        rms, worst, gap = self.fly_corridor(yaw_error_deg=3.0)
+        self.assertLess(rms, 0.04)
+        self.assertLess(worst, 0.10)
 
 
 class RayCast(unittest.TestCase):

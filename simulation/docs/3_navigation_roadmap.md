@@ -15,10 +15,12 @@ step can be tested in simulation before hardware exists.
 | Six ToF sensors on the model, published as Gazebo topics | done (needs a Gazebo run to confirm) |
 | Obstacle-course world | done (`worlds/obstacle_course.sdf`) |
 | A* path planning from a known map + ToF stop rule | done (`fly.py navigate`) |
-| **Position without ground truth** (estimation from ToF + flow + IMU) | next, see 3.7 |
+| Imperfect position (noise, drift, delay on ground truth) | done (`--noisy`, M2) |
+| **Position from ToF + IMU only**, no ground truth (corridor) | done in the dry run, to fly in Gazebo (`--estimator tof`, M3) |
+| Position from ToF on a known map, any course | next (M4) |
 | Mapping an unknown space, re-planning | later |
 
-Everything above still uses **ground-truth position** from the simulator. That is
+Until M3, everything used **ground-truth position** from the simulator. That was
 deliberate: first prove the planning and following logic with perfect position, then
 replace the position source and see what breaks.
 
@@ -276,15 +278,86 @@ you know which error (noise, drift or delay) the system is most sensitive to. Wi
 ToF only, drift stands for how far the position wanders while no wall is in range,
 so this result tells M4 how long the drone may fly without seeing a wall.
 
-**M3: Reactive flight without a map.** Corridor centring from ToF alone: target equal
-left/right distances, keep a set distance to the front wall, hold height from the down
-ToF. A simple PD on (left − right) replaces the y position loop; the derivative
-comes from the filtered change of (left − right), since there is no velocity sensor.
-Build a straight corridor world to test. Pass: flies a 4 m corridor using only ToF +
-IMU attitude.
+**M3: Position from ToF + IMU only (`--estimator tof`).** `msqto_sim/tof_estimate.py`
+replaces ground truth with an estimate from the six ToF sensors and the IMU's attitude.
+From the bridge packet it keeps only the time and the attitude (what an IMU gives);
+Gazebo's position and velocity go only into the log (`true_x/y/z`), so the two can be
+compared. Test world: `worlds/corridor.sdf`, a 1 m × 6 m corridor with the drone
+starting on the centre line at the world origin.
 
-**M4: State estimation (the core GPS-denied problem).** Replace ground truth with an
-estimate built only from what the real drone has: **six ToF sensors and the IMU**.
+```bash
+bash scripts/start_gazebo.sh corridor                       # (Betaflight first, as always)
+/usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof
+python3 tools/plot_estimate.py logs/flight_waypoints_<time>.csv     # estimate vs truth
+python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
+```
+
+How it works (details in the module's docstring):
+
+1. **Rays → hit points.** Each of the 96 zones is a ray: mounting direction + zone angle,
+   rotated by the IMU's roll/pitch/yaw. Range × direction = where it hit, relative to
+   the drone (`tof_model.sensor_rays()`).
+2. **Walls → coordinates.** The world is modelled as flat walls lined up with x / y, plus
+   the floor (z = 0, known). A hit on a known wall gives one coordinate of the drone:
+   `drone_x = wall_x − hit_x(relative)`. Side walls fix y, end walls fix x, the floor fixes
+   height. This uses the perpendicular distance, so tilted rays are fine. A wall is
+   measured only by rays within ~45° of its normal (front/back for x, left/right for y,
+   up/down for z).
+3. **Learning walls (a small SLAM).** Zones that agree on one coordinate, across at least
+   2 rows AND 2 columns, and that no known wall can explain, form a new wall, placed
+   using the current estimate. At take-off this finds the side walls and the wall
+   behind; flying on, the end wall comes into range and is learned while the back wall
+   still pins x. Learned walls carry an uncertainty and are refined whenever two or
+   more walls pin the same axis.
+4. **Kalman filter per axis**, state [position, velocity, unmodelled acceleration].
+   Predict: ANGLE mode tilts to accelerate, `a = g·tan(tilt)`, rotated by yaw. Correct:
+   each wall's measurement (1.5 cm), with outliers (> 4σ) rejected. Velocity is never
+   measured; the filter infers it from how wall distances change.
+5. Frame: x = 0 at take-off, y = 0 on the centre line between the two side walls seen
+   at take-off, z = base_link height above the floor.
+
+Mistakes found (and fixed) by testing, worth knowing because they are the classic
+failure modes of localisation:
+* **A single "closest zone" per sensor cannot give x in a corridor.** The front sensor's
+  closest zone is a side wall seen 22.5° off (1.32 m in a 1 m corridor), wherever the
+  drone is. Individual zones are needed.
+* **Phantom walls that move with the drone.** One column of zones on a side wall agrees
+  on x (same horizontal angle), and a centred drone's left and right columns agree with
+  each other. Learned as an "end wall", those hits stay at the same distance however
+  the drone moves, so the filter believes it is standing still while it flies off (seen
+  in a test: 44 m). Hence: 2 rows AND 2 columns, nearest walls learned first, and no
+  learning from hits that a known wall could explain given ~3.5° of attitude error.
+* **Infinite planes.** A slanting ray that meets a different surface where it crosses a
+  known wall's coordinate (the tunnel wall just behind the entrance face) gives the
+  same wrong position every frame. Hence the ~45°-from-normal rule for measurements.
+
+Results in the dry run (ray-cast sensors with 1 cm noise, 30 Hz; x estimate − truth,
+x being the weakest axis, excluding take-off and landing; the IMU's yaw given a constant
+error and all angles some noise, to test robustness):
+
+| IMU error (yaw bias, noise) | corridor RMS / max | obstacle course (`navigate`) RMS / max |
+|---|---|---|
+| none | 1.6 / 3.4 cm | 1.1 / 4.0 cm |
+| 1°, 0.3° | 0.6 / 2.2 cm | 1.5 / 5.1 cm |
+| 3°, 0.5° | 1.5 / 4.3 cm | 2.4 / 7.3 cm |
+
+All missions complete. In the corridor, x is coasting on the motion model for ~0.5 m
+near x = 3.5 (the back wall goes out of view before the end wall is learned): the
+filter's uncertainty grows to ~10 cm there, and `plot_estimate.py` shows it as a wider
+band. Height (down ToF) and y (two side walls) are always measured: ~0.2 cm and ~0.1 cm.
+
+Pass: the corridor mission in Gazebo with `--estimator tof` completes, estimate − truth
+< 5 cm RMS (`plot_estimate.py`). Before that, check the sensors themselves with
+`tools/tof_compare.py` (3.3): the estimator relies on each zone's direction being right.
+
+Limits, i.e. why M4: walls must be flat and axis-aligned (a round column becomes a
+rough plane), walls are treated as infinite, a wall learned while x is uncertain keeps
+that error until two walls pin x again, and yaw comes from the IMU only (Betaflight's
+yaw drifts without a magnetometer; a few degrees are tolerated, see the table).
+
+**M4: State estimation on a map (the core GPS-denied problem).** Generalise M3 from
+learned walls to the known map: an estimate built only from what the real drone has,
+**six ToF sensors and the IMU**, that works anywhere in the course.
 There is no optical-flow sensor, so nothing measures velocity directly. Velocity and
 position both have to come from ToF ranges to surfaces the drone can see.
 * height ← down ToF, corrected for tilt: `h = range · cos(roll) · cos(pitch)`
@@ -342,4 +415,5 @@ bench with the simulator feeding it.
 | a different planning algorithm | `msqto_sim/planner.py` (keep `plan()`'s return shape) |
 | how waypoints are flown through (`--smooth`) | `msqto_sim/guidance.py` (`WaypointFollower.step()`) |
 | what the ToF sensors should read from a pose | `msqto_sim/tof_model.py` (`predict()`), `planner.Obstacle.raycast()` |
-| a position estimator | new module in `msqto_sim/` with the same `.start()` / `.get()` as `GroundTruth` (and `.true_state()` for logging, like `NoisyTruth`). Pass it as `Flight(..., source=...)` |
+| a position estimator | new module in `msqto_sim/` with the same `.start()` / `.get()` as `GroundTruth` (and `.true_state()` for logging, like `NoisyTruth`; `LOG_COLUMNS` / `log_values()` add log columns). Pass it as `Flight(..., source=...)` |
+| ToF-only estimate: noise model, wall learning, outlier gate | `msqto_sim/tof_estimate.py` (`ToFEstimatorConfig`, or `fly.py --sigma-meas ...`) |

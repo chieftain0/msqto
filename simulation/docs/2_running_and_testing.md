@@ -185,6 +185,7 @@ height or position then, so use `rc.kill()` quickly.
 /usr/bin/python3 fly.py waypoints missions/helix.csv --z-offset 0.3 --smooth --yaw-mode face  # nose along the path
 /usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
 /usr/bin/python3 fly.py navigate --goal 5.25 0       # needs: start_gazebo.sh obstacle_course
+/usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # needs: start_gazebo.sh corridor
 /usr/bin/python3 fly.py --help                       # all options, including every gain
 ```
 
@@ -220,11 +221,20 @@ compares each sensor's reading with a ray-traced prediction from the true pose.
 through the real flight code against a crude built-in drone model, on any computer,
 in seconds. Use it to check a mission file or a code change before going to Gazebo;
 its numbers are not Gazebo predictions (no Betaflight, simplified thrust and height
-response, no ToF):
+response). The ToF sensors are simulated by ray-casting the `--world` file (default
+obstacle course), so `navigate` and `--estimator tof` work too:
 
 ```bash
 python3 tools/dry_run.py waypoints missions/helix.csv --z-offset 0.3 --smooth
+python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
+python3 tools/dry_run.py navigate --estimator tof
 ```
+
+**Position from ToF only** (roadmap M3, guide 3): `fly.py ... --estimator tof` flies on
+an estimate from the ToF sensors and attitude instead of Gazebo's position.
+`python3 tools/plot_estimate.py LOG` prints the estimate − truth error per axis and
+writes `<log>_estimate.png` (estimate vs truth, error with the filter's ±2σ band, walls
+in view).
 
 **Recording a video of Gazebo.** In the Gazebo window, open the plugin menu (⋮, top
 right), search for **Video recorder**, and use its record button; it saves an MP4

@@ -78,6 +78,7 @@ class Flight:
         self.t0 = None
         self._next = None
         self._log = self._log_file = None
+        self._extra = []
 
     # ------------------------------------------------------------ basics
     def state(self):
@@ -163,7 +164,9 @@ class Flight:
             path, k = self.cfg.log_dir / f'{stem}_{k}.csv', k + 1
         self._log_file = path.open('w', newline='')
         self._log = csv.writer(self._log_file)
-        self._log.writerow(self.COLUMNS)
+        # A state source may add its own columns (tof_estimate: uncertainty, walls used).
+        self._extra = getattr(self.truth, 'LOG_COLUMNS', [])
+        self._log.writerow(self.COLUMNS + self._extra)
         return path
 
     def log(self, phase, st, ranges):
@@ -183,7 +186,8 @@ class Flight:
             *(f'{v:.2f}' for v in self.ctl.att_cmd),
             # Euclidean distance (3-D) from the drone to the setpoint: in follow_smooth()
             # the setpoint is the active waypoint, otherwise the moving point being tracked.
-            f'{math.dist((st["pos"][0], st["pos"][1], self.height(st)), self.sp):.4f}'])
+            f'{math.dist((st["pos"][0], st["pos"][1], self.height(st)), self.sp):.4f}',
+            *(self.truth.log_values() if self._extra else [])])
 
     def close_log(self):
         if self._log_file:
@@ -198,7 +202,8 @@ class Flight:
         deadline = time.monotonic() + 5.0
         while self.truth.get()[0] is None:
             if time.monotonic() > deadline:
-                raise Abort('no ground truth on UDP 9005: start Betaflight, then Gazebo, first')
+                raise Abort('no state: is Gazebo running (ground truth on UDP 9005, after Betaflight)? '
+                            'With --estimator tof, the world needs ToF sensors (corridor, obstacle_course)')
             time.sleep(0.05)
         try:
             self.mon = BetaflightMonitor()
@@ -214,6 +219,9 @@ class Flight:
         self.sp = [self.home[0], self.home[1], 0.0]
         self.note(f'home x={self.home[0]:+.3f} y={self.home[1]:+.3f}, ground z={self.ground_z:.4f} m, '
                   f'heading {self.yaw_sp:.1f} deg')
+        if hasattr(self.truth, 'walls'):
+            self.note('ToF estimator: walls found at start: '
+                      + ', '.join(f'{n} {a}={c:+.2f}' for n, a, c in self.truth.walls()))
 
     def arm(self):
         """Betaflight only arms if throttle is low and it has seen the arm switch OFF first."""
@@ -384,7 +392,13 @@ class Flight:
         self.note('landing')
         self.vsp[0] = self.vsp[1] = 0.0
         settled = 0.0
+        # A height estimate a few cm off (e.g. ToF-only) would never read "touching down":
+        # give up waiting after the time a landing from here should take, plus 8 s.
+        end = time.monotonic() + self.height(self.state()) / self.cfg.land_rate + 8.0
         while settled < 0.5:
+            if time.monotonic() > end:
+                self.note('  landing: never detected touch-down (height estimate off?); cutting throttle')
+                break
             self.sp[2] = max(-0.3, self.sp[2] - self.cfg.land_rate * self.dt)  # aim below the floor
             self.vsp[2] = -self.cfg.land_rate
             st = self.state()

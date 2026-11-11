@@ -13,6 +13,7 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
   /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
   /usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05   # M2: fly on a noisy, drifting position
+  /usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # M3: corridor world, ToF only
 
 Every run writes logs/flight_<mission>_<time>.csv; plot it with tools/plot_flight.py.
 Safety: aborts (throttle cut + disarm) on tilt > 30 deg, stale state, unexpected disarm,
@@ -28,6 +29,7 @@ from pathlib import Path
 from msqto_sim.control import Gains
 from msqto_sim.estimate import NoiseConfig, NoisyTruth
 from msqto_sim.flight import Abort, Flight, FlightConfig
+from msqto_sim.tof_estimate import ToFEstimatorConfig
 
 HERE = Path(__file__).resolve().parent
 
@@ -93,11 +95,16 @@ def main():
                     help='waypoints/navigate: fly through the waypoints without stopping; the next '
                          'waypoint becomes the target within --accept-radius of the current one')
     ap.add_argument('--hold', type=float, help='waypoints: pause at each waypoint (s), overrides the file')
-    ap.add_argument('--noisy', action='store_true',
-                    help='fly on ground truth made imperfect (noise, drift, delay; options below)')
+    state = ap.add_mutually_exclusive_group()
+    state.add_argument('--noisy', action='store_true',
+                       help='fly on ground truth made imperfect (noise, drift, delay; options below)')
+    state.add_argument('--estimator', choices=['truth', 'tof'], default='truth',
+                       help='where position/velocity come from: Gazebo ground truth, or estimated from the '
+                            'ToF sensors + attitude only (needs a world with walls in range, e.g. corridor)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
+    add_dataclass_options(ap.add_argument_group('ToF estimator (with --estimator tof)'), ToFEstimatorConfig)
     args = ap.parse_args()
 
     waypoints = None
@@ -113,6 +120,10 @@ def main():
             ap.error(f'lowest waypoint is {lowest:.2f} m above the floor; the drone cannot fly that low '
                      f'reliably. Raise it with --z-offset {0.3 - lowest:.2f}')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
+    if args.estimator == 'tof':
+        if args.tof is False:
+            ap.error('--estimator tof needs the ToF sensors (drop --no-tof)')
+        use_tof = True
 
     gains = Gains(**{f.name: getattr(args, f.name) for f in dataclasses.fields(Gains)})
     cfg = FlightConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(FlightConfig)
@@ -126,6 +137,11 @@ def main():
         noise = NoiseConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(NoiseConfig)})
         source = NoisyTruth(noise)
         print(f'[info] noisy position: {noise}')
+    elif args.estimator == 'tof':
+        from msqto_sim.tof_estimate import ToFEstimator
+        est_cfg = ToFEstimatorConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(ToFEstimatorConfig)})
+        source = ToFEstimator(tof_array, cfg=est_cfg)
+        print('[info] position and velocity from the ToF sensors + attitude only (no ground truth)')
     fl = Flight(gains, cfg, tof_array, source)
 
     status = 'COMPLETE'
