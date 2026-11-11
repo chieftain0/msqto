@@ -16,7 +16,7 @@ step can be tested in simulation before hardware exists.
 | Obstacle-course world | done (`worlds/obstacle_course.sdf`) |
 | A* path planning from a known map + ToF stop rule | done (`fly.py navigate`) |
 | Imperfect position (noise, drift, delay on ground truth) | done (`--noisy`, M2) |
-| **Position from ToF + IMU only**, no ground truth (corridor) | done in the dry run, to fly in Gazebo (`--estimator tof`, M3) |
+| **Position from ToF + IMU only**, no ground truth (corridor) | done, flown in Gazebo 11 Nov (`--estimator tof`, M3, guide 4) |
 | Position from ToF on a known map, any course | next (M4) |
 | Mapping an unknown space, re-planning | later |
 
@@ -292,7 +292,8 @@ python3 tools/plot_estimate.py logs/flight_waypoints_<time>.csv     # estimate v
 python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
 ```
 
-How it works (details in the module's docstring):
+How it works (in full, with worked numbers: **guide 4**,
+[4_tof_position_estimation.md](4_tof_position_estimation.md)):
 
 1. **Rays → hit points.** Each of the 96 zones is a ray: mounting direction + zone angle,
    rotated by the IMU's roll/pitch/yaw. Range × direction = where it hit, relative to
@@ -347,7 +348,9 @@ filter's uncertainty grows to ~10 cm there, and `plot_estimate.py` shows it as a
 band. Height (down ToF) and y (two side walls) are always measured: ~0.2 cm and ~0.1 cm.
 
 Pass: the corridor mission in Gazebo with `--estimator tof` completes, estimate − truth
-< 5 cm RMS (`plot_estimate.py`). Before that, check the sensors themselves with
+< 5 cm RMS (`plot_estimate.py`). **Passed 11 Nov 2026:** 0.6 / 0.1 / 0.4 cm RMS (x / y /
+height), max 1.6 / 0.5 / 2.4 cm, truth inside the filter's ±2σ 99–100 % of the time,
+real arrival error at each waypoint 0.3–1.4 cm. Before that, check the sensors themselves with
 `tools/tof_compare.py` (3.3): the estimator relies on each zone's direction being right.
 
 Limits, i.e. why M4: walls must be flat and axis-aligned (a round column becomes a

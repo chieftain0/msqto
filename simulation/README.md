@@ -18,6 +18,9 @@ fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002
    command, troubleshooting, exercises.
 3. [docs/3_navigation_roadmap.md](docs/3_navigation_roadmap.md): waypoints, ToF
    sensors, obstacle course, A* planning, and the path to GPS-denied flight.
+4. [docs/4_tof_position_estimation.md](docs/4_tof_position_estimation.md): how the
+   drone finds its position from the six ToF sensors + IMU alone (`--estimator tof`),
+   step by step with worked numbers.
 
 ## Quick start (Ubuntu machine, after the one-time setup in guide 2)
 
@@ -55,8 +58,9 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
 * **Roadmap M2** (imperfect position): `fly.py ... --noisy` flies on ground truth
   with added noise, drift and delay; `tools/plot_flight.py LOG --world WORLD` reports the
   estimate error and the closest approach to obstacles. See guide 3.
-* **Roadmap M3** (position from ToF + IMU only, no ground truth): `fly.py ... --estimator
-  tof` in `worlds/corridor.sdf`; passes in the dry run (1–2 cm RMS), to be flown in
-  Gazebo. `tools/plot_estimate.py LOG` compares the estimate with the truth. See guide 3.
+* **Roadmap M3 (validated in Gazebo, 11 Nov 2026):** position from the ToF sensors + IMU
+  only, no ground truth: `fly.py ... --estimator tof` in `worlds/corridor.sdf` flew the
+  corridor mission with 0.6 / 0.1 / 0.4 cm RMS error (x / y / height).
+  `tools/plot_estimate.py LOG` compares the estimate with the truth. See guide 4.
 * Ideal simulation: perfect sensors, ground-truth position, provisional
   mass/inertia/thrust. It validates software, not the aircraft.
