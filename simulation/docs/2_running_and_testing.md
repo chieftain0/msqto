@@ -186,6 +186,7 @@ height or position then, so use `rc.kill()` quickly.
 /usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
 /usr/bin/python3 fly.py navigate --goal 5.25 0       # needs: start_gazebo.sh obstacle_course
 /usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # needs: start_gazebo.sh corridor
+/usr/bin/python3 fly.py waypoints missions/loop.json --estimator graphslam --gslam-manhattan-deg 2   # start_gazebo.sh loop (guide 8)
 /usr/bin/python3 fly.py --help                       # all options, including every gain
 ```
 
@@ -227,6 +228,7 @@ obstacle course), so `navigate` and `--estimator tof` work too:
 ```bash
 python3 tools/dry_run.py waypoints missions/helix.csv --z-offset 0.3 --smooth
 python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
+python3 tools/dry_run.py waypoints missions/loop.json --estimator graphslam --world worlds/loop.sdf --gslam-manhattan-deg 2
 python3 tools/dry_run.py navigate --estimator tof
 ```
 

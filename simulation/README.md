@@ -29,6 +29,9 @@ fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002
    its results.
 7. [docs/7_slam_comparison.md](docs/7_slam_comparison.md): graph SLAM for sparse
    sensing (`msqto_sim/sparse_gslam`) and its head-to-head comparison with NanoSLAM.
+8. [docs/8_graph_slam_explained.md](docs/8_graph_slam_explained.md): how graph SLAM
+   works, step by step with worked numbers, our implementation, and flying it in
+   Gazebo (`fly.py --estimator graphslam`).
 
 ## Quick start (Ubuntu machine, after the one-time setup in guide 2)
 

@@ -91,8 +91,12 @@ def line_to_global(pose, rho_l, alpha_l):
 
 
 class LandmarkGraph:
-    def __init__(self, window=12, assoc_thresh=0.3, max_gap=0.5, max_dist=10.0, iterations=10):
+    def __init__(self, window=12, assoc_thresh=0.3, max_gap=0.5, max_dist=10.0, iterations=10,
+                 manhattan_std=None, manhattan_tol=math.radians(15)):
         self.window, self.assoc_thresh, self.max_gap = window, assoc_thresh, max_gap
+        # msqto addition ("soft Manhattan world", as in SoMaSLAM): pull every line within
+        # manhattan_tol of 0/90/180/270 deg onto it with this std; None = off
+        self.manhattan_std, self.manhattan_tol = manhattan_std, manhattan_tol
         self.max_dist, self.iterations = max_dist, iterations
         self.poses = []          # keyframe estimates
         self.odo = []            # (i, j, z, info3)
@@ -218,6 +222,10 @@ class LandmarkGraph:
                 chi2 += _quad(e, o['info'])
                 blocks = [(var.get(('p', o['kf'])), Jp), (var.get(('l', o['lm'])), Jl)]
                 _accumulate(H, b, e, o['info'], blocks)
+            for j in lm_set:
+                e = self._manhattan_error(j)
+                if e is not None:
+                    _accumulate(H, b, (e,), ((1 / self.manhattan_std ** 2,),), [(var[('l', j)], ((0.0, 1.0),))])
             if not N:
                 break
             for d in range(N):
@@ -240,6 +248,14 @@ class LandmarkGraph:
             sum(_quad(self._obs_error(o)[0], o['info']) for o in obs)
         dof = 3 * len(odo) + 2 * len(obs)
         return chi2, dof
+
+    def _manhattan_error(self, j):
+        """Angle from line j's direction to the nearest multiple of 90 deg, or None."""
+        if not self.manhattan_std:
+            return None
+        a = self.lms[j]['alpha']
+        e = se2.wrap(a - round(a / (math.pi / 2)) * (math.pi / 2))
+        return e if abs(e) <= self.manhattan_tol else None
 
     def _odo_jac(self, i, j, z):
         """Numerical Jacobians of the odometry error (3 x 3 each)."""

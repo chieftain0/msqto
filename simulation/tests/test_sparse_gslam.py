@@ -71,6 +71,32 @@ class LandmarkGraphTest(unittest.TestCase):
         self.assertLess(drift, 0.05)
         self.assertLess(heading, math.radians(2))
 
+    def test_manhattan_prior_fixes_heading(self):
+        """A long flight with 1.5 deg/keyframe heading drift past a series of walls: every
+        5 keyframes the wall in view changes (another wall, 0.4 m further away), so each
+        new line is first measured from an already drifted heading. Without the prior the
+        heading error builds up wall after wall; with the right-angle prior every new line
+        is pulled back to 90 deg, and the heading with it."""
+        def fly(manhattan):
+            g = LandmarkGraph(window=12, manhattan_std=math.radians(2) if manhattan else None)
+            prop = OdomProp(0.1, 0.1, 0.03)
+            g.add_keyframe((0.0, 0.0, 0.0))
+            true_heading = 0.0
+            for k in range(1, 40):
+                z = (0.5, 0.0, math.radians(1.5))                  # odometry turns, the drone does not
+                prop.reset()
+                prop.step(z)
+                g.add_keyframe(se2.compose(g.poses[-1], z), z, prop.cov)
+                rho = 0.5 + 0.4 * ((k // 5) % 2)                  # a different wall every 5 keyframes
+                seg = lines.Segment(rho, math.pi / 2 - true_heading, ((1e-4, 0), (0, 1e-4)),
+                                    (-0.5, rho), (0.5, rho), 20)
+                g.add_observations(k, [seg])
+            return abs(g.poses[-1][2])
+        without, with_prior = fly(False), fly(True)
+        self.assertGreater(without, math.radians(10))        # ~18 deg
+        self.assertLess(with_prior, math.radians(5))         # ~3 deg
+        self.assertLess(with_prior, without / 4)
+
     def test_chi2_quantile(self):
         self.assertAlmostEqual(chi2_quantile(10, 0.99), 23.21, delta=0.2)
         self.assertAlmostEqual(chi2_quantile(100, 0.99), 135.8, delta=0.5)
@@ -106,6 +132,51 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(res['scans']), 0)               # never stops to scan
         self.assertLess(res['final_rmse'], 0.6 * res['odom_rmse'])
         self.assertLess(res['map_slam_rmse'], 0.6 * res['map_odom_rmse'])
+
+
+class GazeboSource(unittest.TestCase):
+    """fly.py --estimator graphslam through tools/dry_run.py (the same code Gazebo runs)."""
+
+    def tearDown(self):
+        import dry_run
+        dry_run.uninstall()
+
+    def test_loop_mission_with_yaw_drift(self):
+        import csv
+        import json
+        import tempfile
+        import dry_run
+        from msqto_sim import flight, tof
+        from msqto_sim.slam_estimate import GraphSlamSource, GraphSlamSourceConfig
+        from msqto_sim.sparse_gslam import GraphSlamConfig
+        from msqto_sim.tof_estimate import ToFEstimator
+        world = SIM / 'worlds/loop.sdf'
+        drone = dry_run.install(world)
+        tof_array = tof.ToFArray()
+        odom = ToFEstimator(tof_array, imu=drone)
+        src = GraphSlamSource(odom, tof_array, GraphSlamSourceConfig(gyro_bias_dps=0.1),
+                              GraphSlamConfig(manhattan_deg=2.0))
+        spec = json.loads((SIM / 'missions/loop.json').read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            fl = flight.Flight(cfg=flight.FlightConfig(log_dir=Path(tmp)), tof=tof_array, source=src)
+            fl.preflight()
+            path = fl.open_log('test')
+            fl.arm()
+            fl.takeoff(spec['height_m'])
+            fl.follow([(w[0], w[1], spec['height_m']) for w in spec['waypoints'][:4]], hold=0.0)
+            fl.land()
+            fl.close_log()
+            slam_csv, map_csv = src.save(path)
+            self.assertTrue(Path(slam_csv).exists() and Path(map_csv).exists())
+            rows = [r for r in csv.DictReader(open(path)) if r['phase'] not in ('takeoff', 'land')]
+        e_slam = [math.hypot(float(r['x']) - float(r['true_x']), float(r['y']) - float(r['true_y'])) for r in rows]
+        e_odom = [math.hypot(float(r['odom_x']) - float(r['true_x']), float(r['odom_y']) - float(r['true_y']))
+                  for r in rows]
+        rms = lambda v: math.sqrt(sum(x * x for x in v) / len(v))  # noqa: E731
+        self.assertGreater(int(rows[-1]['slam_kf']), 20)
+        self.assertGreater(int(rows[-1]['slam_lines']), 4)
+        self.assertLess(rms(e_slam), 0.5 * rms(e_odom))
+        self.assertLess(max(e_slam), 0.15)
 
 
 if __name__ == '__main__':

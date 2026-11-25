@@ -6,6 +6,7 @@ computer (Mac included) and writes the same CSV log as a real run.
   python3 tools/dry_run.py waypoints missions/helix.csv --z-offset 0.3 --smooth
   python3 tools/dry_run.py waypoints missions/square.json --yaw-mode face
   python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
+  python3 tools/dry_run.py waypoints missions/loop.json --estimator graphslam --world worlds/loop.sdf
   (any fly.py mission and options; logs go to logs/ as usual)
 
 The drone model is deliberately crude: a point mass that tilts towards the commanded
@@ -208,6 +209,8 @@ def install(world=None):
     bf_link.GroundTruth = lambda: drone                # used by estimators built outside Flight
     world = world or Path(__file__).resolve().parent.parent / 'worlds/obstacle_course.sdf'
     tof.ToFArray = lambda: SimToF(drone, world)
+    from msqto_sim import slam_estimate
+    slam_estimate.SYNC = True                          # SLAM inline: simulated time, no thread
     return drone
 
 

@@ -49,12 +49,17 @@ class GraphSlamConfig:
     dcs_phi: float = 1.0                # robust kernel (original 1.0)
     pg_iterations: int = 20
     max_query_points: int = 200
+    manhattan_deg: float = 0.0          # msqto addition: walls are at multiples of 90 deg in the
+                                        # world (std of that prior in deg, e.g. 2); 0 = off
+    manhattan_tol_deg: float = 15.0     # only lines within this of a multiple of 90 deg
 
 
 class SparseGraphSLAM:
     def __init__(self, cfg=None):
         self.cfg = c = cfg or GraphSlamConfig()
-        self.lm = LandmarkGraph(c.window, c.assoc_thresh, c.landmark_max_gap, c.landmark_max_dist)
+        self.lm = LandmarkGraph(c.window, c.assoc_thresh, c.landmark_max_gap, c.landmark_max_dist,
+                                manhattan_std=math.radians(c.manhattan_deg) if c.manhattan_deg > 0 else None,
+                                manhattan_tol=math.radians(c.manhattan_tol_deg))
         self.lm.min_active = 1
         self.prop = OdomProp(c.odom_std_t, c.odom_std_r, c.odom_std_rt)
         self.pg = PoseGraph()

@@ -200,3 +200,4 @@ Every `GraphSlamConfig` field is a `--gslam-...` option of `tools/slam_sim.py`
 | `min_score` | 0.7 | loop closure acceptance (set 2 to switch loop closure off) |
 | `lin_window`, `ang_window` | 0.6 m, 12° | loop search window: the largest error a loop closure can fix |
 | `dcs_phi` | 1.0 | robust kernel: smaller = distrust disagreeing loop links more |
+| `manhattan_deg` | 0 (off) | msqto addition: walls at multiples of 90° (2 recommended indoors; guide 8.6) |

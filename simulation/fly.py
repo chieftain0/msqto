@@ -14,6 +14,7 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
   /usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05   # M2: fly on a noisy, drifting position
   /usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # M3: corridor world, ToF only
+  /usr/bin/python3 fly.py waypoints missions/loop.json --estimator graphslam # loop world, ToF + graph SLAM
 
 Every run writes logs/flight_<mission>_<time>.csv; plot it with tools/plot_flight.py.
 Safety: aborts (throttle cut + disarm) on tilt > 30 deg, stale state, unexpected disarm,
@@ -29,6 +30,8 @@ from pathlib import Path
 from msqto_sim.control import Gains
 from msqto_sim.estimate import NoiseConfig, NoisyTruth
 from msqto_sim.flight import Abort, Flight, FlightConfig
+from msqto_sim.slam_estimate import GraphSlamSourceConfig
+from msqto_sim.sparse_gslam import GraphSlamConfig
 from msqto_sim.tof_estimate import ToFEstimatorConfig
 
 HERE = Path(__file__).resolve().parent
@@ -66,12 +69,12 @@ def load_waypoints(path):
     return frame, points, float(spec.get('hold_s', 1.0))
 
 
-def add_dataclass_options(parser, cls, skip=()):
+def add_dataclass_options(parser, cls, skip=(), prefix=''):
     """--kp-z, --xy-speed, ... straight from the Gains / FlightConfig defaults."""
     for f in dataclasses.fields(cls):
         if f.name not in skip:
-            parser.add_argument('--' + f.name.replace('_', '-'), type=type(f.default), default=f.default,
-                                help=f'(default {f.default})')
+            parser.add_argument('--' + prefix + f.name.replace('_', '-'), type=type(f.default), default=f.default,
+                                dest=prefix.replace('-', '_') + f.name, help=f'(default {f.default})')
 
 
 def main():
@@ -98,13 +101,17 @@ def main():
     state = ap.add_mutually_exclusive_group()
     state.add_argument('--noisy', action='store_true',
                        help='fly on ground truth made imperfect (noise, drift, delay; options below)')
-    state.add_argument('--estimator', choices=['truth', 'tof'], default='truth',
-                       help='where position/velocity come from: Gazebo ground truth, or estimated from the '
-                            'ToF sensors + attitude only (needs a world with walls in range, e.g. corridor)')
+    state.add_argument('--estimator', choices=['truth', 'tof', 'graphslam'], default='truth',
+                       help='where position/velocity come from: Gazebo ground truth; estimated from the '
+                            'ToF sensors + attitude only (needs a world with walls in range, e.g. corridor); '
+                            'or that estimate corrected by graph SLAM (guide 8; e.g. the loop world)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
-    add_dataclass_options(ap.add_argument_group('ToF estimator (with --estimator tof)'), ToFEstimatorConfig)
+    add_dataclass_options(ap.add_argument_group('ToF estimator (with --estimator tof or graphslam)'), ToFEstimatorConfig)
+    add_dataclass_options(ap.add_argument_group('graph SLAM source (with --estimator graphslam)'), GraphSlamSourceConfig)
+    add_dataclass_options(ap.add_argument_group('graph SLAM algorithm (with --estimator graphslam)'),
+                          GraphSlamConfig, prefix='gslam-')
     args = ap.parse_args()
 
     waypoints = None
@@ -120,9 +127,9 @@ def main():
             ap.error(f'lowest waypoint is {lowest:.2f} m above the floor; the drone cannot fly that low '
                      f'reliably. Raise it with --z-offset {0.3 - lowest:.2f}')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
-    if args.estimator == 'tof':
+    if args.estimator in ('tof', 'graphslam'):
         if args.tof is False:
-            ap.error('--estimator tof needs the ToF sensors (drop --no-tof)')
+            ap.error(f'--estimator {args.estimator} needs the ToF sensors (drop --no-tof)')
         use_tof = True
 
     gains = Gains(**{f.name: getattr(args, f.name) for f in dataclasses.fields(Gains)})
@@ -137,11 +144,20 @@ def main():
         noise = NoiseConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(NoiseConfig)})
         source = NoisyTruth(noise)
         print(f'[info] noisy position: {noise}')
-    elif args.estimator == 'tof':
+    elif args.estimator in ('tof', 'graphslam'):
         from msqto_sim.tof_estimate import ToFEstimator
         est_cfg = ToFEstimatorConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(ToFEstimatorConfig)})
         source = ToFEstimator(tof_array, cfg=est_cfg)
         print('[info] position and velocity from the ToF sensors + attitude only (no ground truth)')
+        if args.estimator == 'graphslam':
+            from msqto_sim.slam_estimate import GraphSlamSource
+            src_cfg = GraphSlamSourceConfig(**{f.name: getattr(args, f.name)
+                                               for f in dataclasses.fields(GraphSlamSourceConfig)})
+            g_cfg = GraphSlamConfig(**{f.name: getattr(args, 'gslam_' + f.name)
+                                       for f in dataclasses.fields(GraphSlamConfig)})
+            source = GraphSlamSource(source, tof_array, src_cfg, g_cfg)
+            print(f'[info] ... corrected by graph SLAM (4 horizontal ToF sensors); test odometry errors: '
+                  f'scale {src_cfg.odom_scale:+.0%}, gyro bias {src_cfg.gyro_bias_dps} deg/s')
     fl = Flight(gains, cfg, tof_array, source)
 
     status = 'COMPLETE'
@@ -196,6 +212,9 @@ def main():
         fl.close_log()
         if log_path:
             print(f'[info] CSV: {log_path}')
+            if hasattr(source, 'save'):
+                for path in source.save(log_path):
+                    print(f'[info] SLAM: {path}')
         print(f'\n===== MISSION {args.mission.upper()}: {status} =====')
 
 

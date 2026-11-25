@@ -200,11 +200,13 @@ class ToFEstimator:
         self._learn(hits, st)
         for p in self.planes:
             p.var = 0.0 if p.name == 'floor' else 1e-5    # walls seen at start define the frame
-        # Centre line: if two facing side walls were found, put y = 0 midway between them.
+        # Centre line: if the drone starts in a corridor (two facing side walls < 2 m apart),
+        # put y = 0 midway between them. In a wider space (e.g. worlds/loop.sdf, whose start
+        # corner sees a wall 3.5 m away) keep the start point as y = 0.
         side = [p for p in self.planes if p.axis == 1]
         left = [p for p in side if p.facing > 0]
         right = [p for p in side if p.facing < 0]
-        if left and right:
+        if left and right and min(p.coord for p in left) - max(p.coord for p in right) < 2.0:
             mid = (min(p.coord for p in left) + max(p.coord for p in right)) / 2
             for p in side:
                 p.coord -= mid
