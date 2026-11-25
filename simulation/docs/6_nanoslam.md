@@ -6,7 +6,7 @@ and how it was tested. NanoSLAM builds a 2D map and corrects the drone's driftin
 position using the four horizontal ToF sensors, scans at corners and loop closures.
 
 ```bash
-python3 tools/nanoslam_sim.py                     # test flight, ~5 s, any computer
+python3 tools/slam_sim.py                         # test flight, ~5 s, any computer
 python3 -m unittest tests.test_nanoslam -v         # the offline checks
 ```
 
@@ -99,7 +99,7 @@ What happens inside `update()`, step by step:
 
 ---
 
-## 6.3 The test flight (`tools/nanoslam_sim.py`)
+## 6.3 The test flight (`tools/slam_sim.py`)
 
 There is no Gazebo here: a simple drone flies in a world file, and the sensors are
 ray-cast. That lets us run many flights in seconds and know the true position exactly.
@@ -117,7 +117,7 @@ ray-cast. That lets us run many flights in seconds and know the true position ex
   - this gives 30–45 cm RMSE over the flight, about what the paper reports for its
     flow deck (33–46 cm).
 - **Walls are solid:** if the drone touches one, the run reports a crash.
-- **Output:** `logs/nanoslam_loop_<time>.csv`, and `_slam.png` if matplotlib is
+- **Output:** `logs/nanoslam_loop_<time>.csv` (method_world_time), and `_slam.png` if matplotlib is
   installed. The terminal table mirrors the paper's Table III.
 
 ---
@@ -185,7 +185,7 @@ errors (reflective or dark surfaces, multipath). Those come with the Gazebo test
 
 ## 6.6 Settings
 
-Every `NanoSlamConfig` field is a `--slam-...` option of `tools/nanoslam_sim.py`;
+Every `NanoSlamConfig` field is a `--slam-...` option of `tools/slam_sim.py`;
 `--help` lists them all. The ones that matter most:
 
 | Setting | Default | Meaning |
@@ -205,6 +205,9 @@ Test-flight options: `--zones 4|8`, `--max-range`, `--duration`, `--speed`,
 ---
 
 ## 6.7 Next steps
+
+(Guide 7 compares NanoSLAM with graph SLAM for sparse sensing on the same flights; graph
+SLAM came out ahead, and works with 4×4 zones.)
 
 1. **Gazebo:**
    - set `zones_per_side: 8` (and rebuild the model)

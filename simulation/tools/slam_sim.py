@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""NanoSLAM test flight: no Gazebo, no Betaflight, runs on any computer.
+"""SLAM test flight: no Gazebo, no Betaflight, runs on any computer.
 
-  python3 tools/nanoslam_sim.py                         # 2 laps of worlds/loop.sdf
-  python3 tools/nanoslam_sim.py --gyro-bias-dps 0.5     # worse odometry
-  python3 tools/nanoslam_sim.py --zones 4               # our Gazebo model's 4 x 4 zones
-  python3 tools/nanoslam_sim.py --no-slam               # fly on odometry only (baseline)
+  python3 tools/slam_sim.py                             # NanoSLAM, 150 s in worlds/loop.sdf
+  python3 tools/slam_sim.py --method graphslam          # graph SLAM for sparse sensing
+  python3 tools/slam_sim.py --gyro-bias-dps 0.3         # worse odometry
+  python3 tools/slam_sim.py --zones 4                   # our Gazebo model's 4 x 4 zones
+  python3 tools/slam_sim.py --no-slam                   # fly on odometry only (baseline)
+  python3 tools/slam_sim.py --compare --seeds 5         # both methods, same flights, table
+
+Methods: nanoslam (msqto_sim/nanoslam, guide 6) stops at corners to spin and scan;
+graphslam (msqto_sim/sparse_gslam, guide 7) corrects continuously with wall lines and
+closes loops by matching against submaps, without stopping.
 
 A drone explores a world file the way the NanoSLAM drone does (msqto_sim/nanoslam/
 explore.py): it follows the corridor using the ToF distances directly and turns at
 walls, so it never needs its position to stay out of the walls. Its position estimate
 comes from odometry that drifts (the stand-in for NanoSLAM's optical-flow deck, which we do not
 have: velocity with a scale error and noise, yaw from a gyro with a bias), corrected
-by NanoSLAM (msqto_sim/nanoslam) at every loop closure. The four horizontal ToF
+by the SLAM method at every loop closure. The four horizontal ToF
 sensors are ray-cast against the world (tof_model.cast, 1 cm noise), 7.5 frames/s as
 on the NanoSLAM drone. When NanoSLAM asks for a scan the drone stops (flying to the
 stored scan's position first, steering on its estimate, for a loop closure) and spins
@@ -23,7 +29,7 @@ attitude): the test is about the estimation, not the flight dynamics.
 Prints, like Table III of the NanoSLAM paper, the position RMSE of odometry alone, of
 NanoSLAM's online estimate (what the controller flew on) and of the final optimised
 path, plus the map error (distance of each map point to the nearest real wall); writes
-logs/nanoslam_<world>_<time>.csv and, if matplotlib is installed, a _slam.png plot.
+logs/<method>_<world>_<time>.csv and, if matplotlib is installed, a _slam.png plot.
 """
 import argparse
 import csv
@@ -40,6 +46,7 @@ sys.path.insert(0, str(SIM))
 from msqto_sim import planner, tof_model  # noqa: E402
 from msqto_sim.nanoslam import FrameExtractor, NanoSLAM, NanoSlamConfig, se2  # noqa: E402
 from msqto_sim.nanoslam.explore import Explorer  # noqa: E402
+from msqto_sim.sparse_gslam import GraphSlamConfig, SparseGraphSLAM  # noqa: E402
 
 FRAME_DT = 1 / 7.5          # s, NanoSLAM processes every second 15 Hz ToF frame
 SUBSTEPS = 4
@@ -61,8 +68,10 @@ class SimConfig:
                                     # good as the paper's flow deck, 30-45 cm RMSE)
     gyro_noise_dps: float = 0.2     # deg/s, 1 sigma per frame
     seed: int = 1
+    method: str = 'nanoslam'        # or 'graphslam'
     slam: bool = True
     slam_cfg: NanoSlamConfig = field(default_factory=NanoSlamConfig)
+    gslam_cfg: GraphSlamConfig = field(default_factory=GraphSlamConfig)
 
 
 class Drone:
@@ -153,9 +162,12 @@ def run(cfg, log_path=None, quiet=False):
     rng = random.Random(cfg.seed)
     obstacles = [o for o in planner.load_obstacles(cfg.world) if not o.name.startswith('ground/')]
     ex = FrameExtractor(cfg.zones, max_range=cfg.max_range)
-    slam_cfg = cfg.slam_cfg
-    slam_cfg.corner_scale = cfg.zones / 8
-    slam = NanoSLAM(slam_cfg)
+    if cfg.method == 'graphslam':
+        slam = SparseGraphSLAM(cfg.gslam_cfg)
+    else:
+        cfg.slam_cfg.corner_scale = cfg.zones / 8
+        slam = NanoSLAM(cfg.slam_cfg)
+    nano = cfg.method != 'graphslam'
     drone = Drone(cfg, rng, obstacles)
     tof = ToF(cfg, obstacles, ex, random.Random(cfg.seed + 1))
     rows, events = [], []
@@ -172,6 +184,13 @@ def run(cfg, log_path=None, quiet=False):
         ev = slam.update(drone.odom, pts)
         rows.append({'t': round(drone.t, 3), 'true': drone.true, 'odom': drone.odom,
                      'online': slam.pose(), 'points': len(pts), 'event': ev['type'] if ev else ''})
+        if ev and ev['type'] in ('optimized', 'loop'):
+            ev['t'] = drone.t
+        if ev and ev['type'] == 'loop' and not quiet and ev['accepted']:
+            jump = ev['jump']
+            print(f'[{drone.t:6.1f} s] loop closure keyframe {ev["cur_kf"]} -> submap at keyframe {ev["ref_kf"]}: '
+                  f'score {ev["score"]:.2f}; pose corrected by {math.hypot(jump[0], jump[1]) * 100:.1f} cm, '
+                  f'{math.degrees(jump[2]):.1f} deg')
         if ev and ev['type'] == 'optimized':
             events.append(ev)
             if not quiet:
@@ -222,7 +241,7 @@ def run(cfg, log_path=None, quiet=False):
             v_body = (c * v_world[0] + s * v_world[1], -s * v_world[0] + c * v_world[1])
             drone.step(v_body, yaw_rate, FRAME_DT)
             ev = frame()
-            if ev and ev['type'] == 'scan' and cfg.slam:
+            if ev and ev['type'] == 'scan' and cfg.slam and nano:
                 return ev
             if explore and drone.t >= cfg.duration:
                 return None
@@ -243,7 +262,7 @@ def run(cfg, log_path=None, quiet=False):
 
     t_wall = time.time()
     frame()                                     # first frame, then the first scan here
-    if cfg.slam:
+    if cfg.slam and nano:
         slam.start_scan()
         yaw0 = believed()[2]
         fly(yaw_target=yaw0 + math.pi / 4)
@@ -271,7 +290,8 @@ def run(cfg, log_path=None, quiet=False):
         return math.sqrt(sum(v * v for v in d) / len(d)), max(d), d
     res = {'rows': rows, 'loops': slam.loops, 'rejected': slam.rejected, 'scans': slam.scans,
            'frames': len(rows), 'time_s': drone.t, 'wall_s': time.time() - t_wall,
-           'collisions': drone.collisions}
+           'collisions': drone.collisions, 'method': cfg.method if cfg.slam else 'odometry',
+           'attempts': getattr(slam, 'attempts', len(slam.loops) + len(slam.rejected))}
     res['odom_rmse'], res['odom_max'], _ = rmse('odom')
     res['online_rmse'], res['online_max'], _ = rmse('online')
     res['final_rmse'], res['final_max'], _ = rmse(final)
@@ -298,19 +318,20 @@ def run(cfg, log_path=None, quiet=False):
 
 
 def report(res, cfg):
-    print(f'\nflight {res["time_s"]:.0f} s, {res["frames"]} frames, {len(res["scans"])} scans, '
-          f'{len(res["loops"])} loop closures accepted, {len(res["rejected"])} rejected '
+    print(f'\n{res["method"]}: flight {res["time_s"]:.0f} s, {res["frames"]} frames, {len(res["scans"])} scans '
+          f'(stops), {len(res["loops"])} loop closures accepted, {len(res["rejected"])} rejected '
           f'(computed in {res["wall_s"]:.1f} s)')
     if res['collisions']:
         print(f'WALL CONTACT {res["collisions"]} times (a real drone would have crashed)')
     print(f'{"":28s} {"RMSE cm":>8s} {"max cm":>8s}')
+    name = {'nanoslam': 'NanoSLAM', 'graphslam': 'graph SLAM'}.get(res['method'], 'SLAM')
     print(f'{"position, odometry only":28s} {res["odom_rmse"] * 100:8.1f} {res["odom_max"] * 100:8.1f}')
     if cfg.slam:
-        print(f'{"position, NanoSLAM online":28s} {res["online_rmse"] * 100:8.1f} {res["online_max"] * 100:8.1f}')
-        print(f'{"position, NanoSLAM final":28s} {res["final_rmse"] * 100:8.1f} {res["final_max"] * 100:8.1f}')
+        print(f'{"position, " + name + " online":28s} {res["online_rmse"] * 100:8.1f} {res["online_max"] * 100:8.1f}')
+        print(f'{"position, " + name + " final":28s} {res["final_rmse"] * 100:8.1f} {res["final_max"] * 100:8.1f}')
     print(f'{"map, odometry poses":28s} {res["map_odom_rmse"] * 100:8.1f}')
     if cfg.slam:
-        print(f'{"map, NanoSLAM final poses":28s} {res["map_slam_rmse"] * 100:8.1f}')
+        print(f'{"map, " + name + " final poses":28s} {res["map_slam_rmse"] * 100:8.1f}')
 
 
 def plot(res, out):
@@ -329,31 +350,34 @@ def plot(res, out):
         a.add_patch(Rectangle((lo[0], lo[1]), hi[0] - lo[0], hi[1] - lo[1], color='0.75'))
     rows = res['rows']
     a.plot(*zip(*res['map_odom'][::2]), '.', ms=1, color='C3', alpha=0.25, label='map, odometry poses')
-    a.plot(*zip(*res['map_slam'][::2]), '.', ms=1, color='C0', alpha=0.5, label='map, NanoSLAM poses')
+    a.plot(*zip(*res['map_slam'][::2]), '.', ms=1, color='C0', alpha=0.5, label='map, SLAM poses')
     a.plot([r['true'][0] for r in rows], [r['true'][1] for r in rows], 'k-', lw=1.2, label='truth')
     a.plot([r['odom'][0] for r in rows], [r['odom'][1] for r in rows], '-', color='C3', lw=1, label='odometry')
     a.plot([p[0] for p in res['final']], [p[1] for p in res['final']], '--', color='C0', lw=1.2,
-           label='NanoSLAM (final)')
+           label=f'{res["method"]} (final)')
     for s in res['scans']:
         a.plot(s['x'], s['y'], 'o', mfc='none', color='C2' if s['loop_with'] is None else 'C1', ms=8)
     for lp in res['loops']:
         p, q = res['final'][lp['cur']], res['final'][lp['ref']]
         a.plot([p[0], q[0]], [p[1], q[1]], '-', color='C1', lw=2)
-    a.plot([], [], 'o', mfc='none', color='C2', label='reference scan')
-    a.plot([], [], 'o', mfc='none', color='C1', label='loop-closure scan')
+    if res['scans']:
+        a.plot([], [], 'o', mfc='none', color='C2', label='reference scan')
+        a.plot([], [], 'o', mfc='none', color='C1', label='loop-closure scan')
+    if res['loops']:
+        a.plot([], [], '-', color='C1', lw=2, label='loop closure')
     a.set(xlabel='x (m)', ylabel='y (m)', title='Top view')
     a.set_aspect('equal', adjustable='datalim')
     a.legend(fontsize=7, loc='upper right')
     a.grid(alpha=0.3)
     a = ax[1]
     t = [r['t'] for r in rows]
-    for key, lab, col in (('odom', 'odometry only', 'C3'), ('online', 'NanoSLAM online', 'C0')):
+    for key, lab, col in (('odom', 'odometry only', 'C3'), ('online', 'SLAM online', 'C0')):
         a.plot(t, [math.hypot(r[key][0] - r['true'][0], r[key][1] - r['true'][1]) * 100 for r in rows],
                color=col, lw=1, label=lab)
     a.plot(t, [math.hypot(p[0] - r['true'][0], p[1] - r['true'][1]) * 100 for p, r in zip(res['final'], rows)],
-           '--', color='C0', lw=1, label='NanoSLAM final')
+           '--', color='C0', lw=1, label='SLAM final')
     for lp in res['loops']:
-        a.axvline(rows[min(lp['cur'] + 20, len(rows) - 1)]['t'], color='C1', lw=0.8, alpha=0.6)
+        a.axvline(lp['t'], color='C1', lw=0.8, alpha=0.6)
     a.set(xlabel='time (s)', ylabel='position error (cm)', title='Position error (orange lines: loop closures)')
     a.grid(alpha=0.3)
     a.legend(fontsize=8)
@@ -362,26 +386,61 @@ def plot(res, out):
     print('Plot:', out)
 
 
+def compare(cfg, seeds):
+    """Both methods (and odometry alone) on the same worlds / odometry errors / seeds."""
+    import copy
+    print(f'{"seed":>4s} {"method":10s} {"loops":>6s} {"stops":>5s} {"odom cm":>8s} {"online cm":>9s} '
+          f'{"final cm":>8s} {"map odom":>8s} {"map SLAM":>8s} {"crash":>5s} {"cpu s":>6s}')
+    summary = {}
+    for seed in range(1, seeds + 1):
+        for method in ('nanoslam', 'graphslam'):
+            c = copy.deepcopy(cfg)
+            c.seed, c.method = seed, method
+            r = run(c, quiet=True)
+            summary.setdefault(method, []).append(r)
+            print(f'{seed:4d} {method:10s} {len(r["loops"]):3d}/{r["attempts"]:<2d} {len(r["scans"]):5d} '
+                  f'{r["odom_rmse"] * 100:8.1f} {r["online_rmse"] * 100:9.1f} {r["final_rmse"] * 100:8.1f} '
+                  f'{r["map_odom_rmse"] * 100:8.1f} {r["map_slam_rmse"] * 100:8.1f} {r["collisions"]:5d} '
+                  f'{r["wall_s"]:6.1f}')
+    print('\nmean over seeds:')
+    for method, rs in summary.items():
+        m = lambda k: sum(r[k] for r in rs) / len(rs) * 100  # noqa: E731
+        print(f'  {method:10s} odometry {m("odom_rmse"):5.1f} cm -> online {m("online_rmse"):5.1f}, '
+              f'final {m("final_rmse"):5.1f} cm; map {m("map_odom_rmse"):5.1f} -> {m("map_slam_rmse"):5.1f} cm; '
+              f'crashes {sum(r["collisions"] > 0 for r in rs)}/{len(rs)}')
+    return summary
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    skip = ('slam_cfg', 'gslam_cfg', 'slam')
     for f in fields(SimConfig):
-        if f.name in ('slam_cfg', 'slam'):
+        if f.name in skip:
             continue
         ap.add_argument('--' + f.name.replace('_', '-'), type=type(f.default), default=f.default,
                         help=f'(default {f.default})')
     ap.add_argument('--no-slam', action='store_true', help='fly on odometry only')
+    ap.add_argument('--compare', action='store_true', help='run both methods on --seeds seeds and tabulate')
+    ap.add_argument('--seeds', type=int, default=5, help='with --compare (default 5)')
     for f in fields(NanoSlamConfig):
         if f.name != 'corner_scale':
             ap.add_argument('--slam-' + f.name.replace('_', '-'), type=type(f.default), default=f.default,
                             help=f'NanoSLAM (default {f.default})')
+    for f in fields(GraphSlamConfig):
+        ap.add_argument('--gslam-' + f.name.replace('_', '-'), type=type(f.default), default=f.default,
+                        help=f'graph SLAM (default {f.default})')
     args = ap.parse_args()
-    cfg = SimConfig(**{f.name: getattr(args, f.name) for f in fields(SimConfig) if f.name not in ('slam_cfg', 'slam')})
+    cfg = SimConfig(**{f.name: getattr(args, f.name) for f in fields(SimConfig) if f.name not in skip})
     cfg.slam = not args.no_slam
     cfg.slam_cfg = NanoSlamConfig(**{f.name: getattr(args, 'slam_' + f.name)
                                      for f in fields(NanoSlamConfig) if f.name != 'corner_scale'})
+    cfg.gslam_cfg = GraphSlamConfig(**{f.name: getattr(args, 'gslam_' + f.name) for f in fields(GraphSlamConfig)})
+    if args.compare:
+        compare(cfg, args.seeds)
+        return
     logs = SIM / 'logs'
     logs.mkdir(exist_ok=True)
-    stem = f'nanoslam_{Path(cfg.world).stem}_{time.strftime("%Y%m%d_%H%M%S")}'
+    stem = f'{cfg.method if cfg.slam else "odometry"}_{Path(cfg.world).stem}_{time.strftime("%Y%m%d_%H%M%S")}'
     res = run(cfg, log_path=logs / f'{stem}.csv')
     report(res, cfg)
     print('CSV:', logs / f'{stem}.csv')

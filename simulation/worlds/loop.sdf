@@ -2,7 +2,7 @@
 <!--
   Ring corridor for SLAM / loop-closure tests (NanoSLAM, docs/6_nanoslam.md).
   Launch with:  bash scripts/start_gazebo.sh loop
-  Offline test: python3 tools/nanoslam_sim.py   (uses this world by default)
+  Offline test: python3 tools/slam_sim.py   (uses this world by default)
 
   Top view (x forward, y left, metres). A 1 m wide corridor runs around a 3 x 2 m
   block, so the drone can fly a closed loop and come back to where it started. Start S

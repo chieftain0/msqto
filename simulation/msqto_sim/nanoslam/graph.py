@@ -23,14 +23,31 @@ ANCHOR_WEIGHT = 1e6
 class PoseGraph:
     def __init__(self):
         self.poses = []          # [(x, y, yaw)]
-        self.edges = []          # [(i, j, z, w_xy, w_yaw)]
+        self.edges = []          # [(i, j, z, info 3x3, dcs_phi or None)]
 
     def add_pose(self, pose):
         self.poses.append(tuple(pose))
         return len(self.poses) - 1
 
-    def add_edge(self, i, j, z, w_xy=1.0, w_yaw=1.0):
-        self.edges.append((i, j, tuple(z), w_xy, w_yaw))
+    def add_edge(self, i, j, z, w_xy=1.0, w_yaw=1.0, info=None, dcs_phi=None):
+        """Edge "pose j seen from pose i is z". Weight it either with diagonal weights
+        (w_xy, w_xy, w_yaw) or a full 3 x 3 information matrix `info`. dcs_phi makes it
+        robust (Dynamic Covariance Scaling, Agarwal et al. 2013): an edge that disagrees
+        with the rest of the graph is down-weighted instead of bending it."""
+        if info is None:
+            info = ((w_xy, 0.0, 0.0), (0.0, w_xy, 0.0), (0.0, 0.0, w_yaw))
+        self.edges.append((i, j, tuple(z), tuple(tuple(r) for r in info), dcs_phi))
+
+    @staticmethod
+    def _quad(e, info):
+        return sum(e[r] * info[r][c] * e[c] for r in range(3) for c in range(3))
+
+    def _scale(self, e, info, phi):
+        """DCS weight (applied to the information matrix as s^2)."""
+        if phi is None:
+            return 1.0
+        s = min(1.0, 2 * phi / (phi + self._quad(e, info)))
+        return s * s
 
     # ---------------------------------------------------------------- error terms
     def _error(self, i, j, z):
@@ -55,9 +72,9 @@ class PoseGraph:
 
     def chi2(self):
         total = 0.0
-        for i, j, z, wxy, wth in self.edges:
+        for i, j, z, info, phi in self.edges:
             e, _, _ = self._error(i, j, z)
-            total += wxy * (e[0] ** 2 + e[1] ** 2) + wth * e[2] ** 2
+            total += self._scale(e, info, phi) * self._quad(e, info)
         return total
 
     # ---------------------------------------------------------------- ordering
@@ -102,20 +119,23 @@ class PoseGraph:
                     r, c = c, r
                 H[(r, c)] = H.get((r, c), 0.0) + v
 
-            for i, j, z, wxy, wth in self.edges:
+            for i, j, z, info, phi in self.edges:
                 e, A, B = self._error(i, j, z)
-                w = (wxy, wxy, wth)
+                sc = self._scale(e, info, phi)
+                W = [[sc * info[r][c] for c in range(3)] for r in range(3)]
                 for (bi, Ja), (bj, Jb) in (((i, A), (i, A)), ((i, A), (j, B)), ((j, B), (j, B))):
                     oa, ob = 3 * pos[bi], 3 * pos[bj]
+                    WJb = [[sum(W[k][m] * Jb[m][c] for m in range(3)) for c in range(3)] for k in range(3)]
                     for r in range(3):
                         for c in range(3):
-                            v = sum(Ja[k][r] * w[k] * Jb[k][c] for k in range(3))
+                            v = sum(Ja[k][r] * WJb[k][c] for k in range(3))
                             if v != 0.0 and (bi != bj or oa + r >= ob + c):
                                 add(oa + r, ob + c, v)
+                We = [sum(W[k][m] * e[m] for m in range(3)) for k in range(3)]
                 for blk, J in ((i, A), (j, B)):
                     o = 3 * pos[blk]
                     for r in range(3):
-                        b[o + r] += sum(J[k][r] * w[k] * e[k] for k in range(3))
+                        b[o + r] += sum(J[k][r] * We[k] for k in range(3))
             o = 3 * pos[0]                # anchor pose 0
             for r in range(3):
                 add(o + r, o + r, ANCHOR_WEIGHT)

@@ -124,8 +124,8 @@ class Exploration(unittest.TestCase):
 class EndToEnd(unittest.TestCase):
     def test_loop_world(self):
         """Two laps of worlds/loop.sdf: NanoSLAM must clearly beat odometry alone."""
-        import nanoslam_sim
-        res = nanoslam_sim.run(nanoslam_sim.SimConfig(seed=1), quiet=True)
+        import slam_sim
+        res = slam_sim.run(slam_sim.SimConfig(seed=1), quiet=True)
         self.assertGreaterEqual(len(res['loops']), 3)
         self.assertEqual(res['collisions'], 0)
         self.assertLess(res['final_rmse'], 0.6 * res['odom_rmse'])

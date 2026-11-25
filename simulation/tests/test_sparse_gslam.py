@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Offline checks for msqto_sim/sparse_gslam (graph SLAM for sparse sensing).
+
+  python3 -m unittest discover -s tests -v        (from the simulation/ folder)
+"""
+import math
+import random
+import sys
+import unittest
+from pathlib import Path
+
+SIM = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(SIM))
+sys.path.insert(0, str(SIM / 'tools'))
+
+from msqto_sim.nanoslam import se2  # noqa: E402
+from msqto_sim.sparse_gslam import lines  # noqa: E402
+from msqto_sim.sparse_gslam.landmarks import LandmarkGraph, OdomProp, chi2_quantile  # noqa: E402
+from msqto_sim.sparse_gslam.submaps import Submap  # noqa: E402
+
+
+def wall_points(rng, noise=0.01):
+    """A corridor corner: walls y = -0.5 and y = +0.5 (x 0..2) and x = 2 (y -0.5..0.5)."""
+    pts = [(x * 0.04, -0.5 + rng.gauss(0, noise)) for x in range(50)]
+    pts += [(x * 0.04, 0.5 + rng.gauss(0, noise)) for x in range(50)]
+    pts += [(2.0 + rng.gauss(0, noise), -0.5 + y * 0.04) for y in range(26)]
+    return pts
+
+
+class Lines(unittest.TestCase):
+    def test_extracts_the_walls(self):
+        segs = lines.extract(wall_points(random.Random(1)), seed=1)
+        found = sorted((round(s.rho, 2), round(math.degrees(s.alpha))) for s in segs)
+        self.assertEqual(len(segs), 3, found)
+        for rho, deg in [(0.5, -90), (0.5, 90), (2.0, 0)]:
+            self.assertTrue(any(abs(r - rho) < 0.02 and abs(d - deg) <= 1 for r, d in found), found)
+
+    def test_polar_and_fit_agree(self):
+        rho, alpha = lines.to_polar((1.0, -1.0), (1.0, 1.0))
+        self.assertAlmostEqual(rho, 1.0)
+        self.assertAlmostEqual(alpha, 0.0)
+        r, a, cov, rms = lines.fit([(1.0, y * 0.1) for y in range(-10, 11)], 0.01)
+        self.assertAlmostEqual(r, 1.0, places=6)
+        self.assertAlmostEqual(a, 0.0, places=6)
+        self.assertGreater(cov[0][0], 0)
+        self.assertGreater(cov[1][1], 0)
+
+
+class LandmarkGraphTest(unittest.TestCase):
+    def test_walls_correct_odometry_drift(self):
+        """Fly along a straight wall with a 3 deg/m heading drift: the line edges must pull
+        the keyframes back onto a straight path."""
+        g = LandmarkGraph(window=12)
+        prop = OdomProp(0.1, 0.1, 0.03)
+        true = [(0.5 * k, 0.0, 0.0) for k in range(10)]
+        est = true[0]
+        g.add_keyframe(est)
+        seg0 = lines.Segment(0.5, math.pi / 2, ((1e-4, 0), (0, 1e-4)), (-0.5, 0.5), (0.5, 0.5), 20)
+        g.add_observations(0, [seg0])          # the fixed first keyframe anchors the wall
+        for k in range(1, len(true)):
+            z = (0.5, 0.0, math.radians(1.5))                 # drifting odometry
+            prop.reset()
+            prop.step(z)
+            est = se2.compose(g.poses[-1], z)
+            g.add_keyframe(est, z, prop.cov)
+            # the wall y = +0.5 seen from the TRUE pose, as a segment in the keyframe's frame
+            seg = lines.Segment(0.5, math.pi / 2, ((1e-4, 0), (0, 1e-4)), (-0.5, 0.5), (0.5, 0.5), 20)
+            g.add_observations(k, [seg])
+        drift = max(abs(p[1] - t[1]) for p, t in zip(g.poses, true))
+        heading = max(abs(p[2]) for p in g.poses)
+        self.assertLess(drift, 0.05)
+        self.assertLess(heading, math.radians(2))
+
+    def test_chi2_quantile(self):
+        self.assertAlmostEqual(chi2_quantile(10, 0.99), 23.21, delta=0.2)
+        self.assertAlmostEqual(chi2_quantile(100, 0.99), 135.8, delta=0.5)
+
+
+class SubmapMatching(unittest.TestCase):
+    def test_finds_offset(self):
+        rng = random.Random(2)
+        sm = Submap(0, wall_points(rng))
+        truth = (0.15, -0.1, math.radians(4))
+        query = [se2.apply(se2.inverse(truth), p) for p in wall_points(rng)]
+        score, pose = sm.match(query, (0.0, 0.0, 0.0))
+        self.assertGreater(score, 0.7)
+        self.assertAlmostEqual(pose[0], truth[0], delta=0.04)
+        self.assertAlmostEqual(pose[1], truth[1], delta=0.04)
+        self.assertAlmostEqual(pose[2], truth[2], delta=math.radians(1.5))
+
+    def test_wrong_place_scores_low(self):
+        rng = random.Random(3)
+        sm = Submap(0, wall_points(rng))
+        elsewhere = [(x * 0.04, 1.6 + rng.gauss(0, 0.01)) for x in range(50)]   # a wall that isn't there
+        score, _ = sm.match(elsewhere, (0.0, 0.0, 0.0), lin=0.3)
+        self.assertLess(score, 0.7)
+
+
+class EndToEnd(unittest.TestCase):
+    def test_loop_world(self):
+        """150 s in worlds/loop.sdf: graph SLAM must clearly beat odometry alone."""
+        import slam_sim
+        res = slam_sim.run(slam_sim.SimConfig(seed=2, method='graphslam'), quiet=True)
+        self.assertGreaterEqual(len(res['loops']), 3)
+        self.assertEqual(res['collisions'], 0)
+        self.assertEqual(len(res['scans']), 0)               # never stops to scan
+        self.assertLess(res['final_rmse'], 0.6 * res['odom_rmse'])
+        self.assertLess(res['map_slam_rmse'], 0.6 * res['map_odom_rmse'])
+
+
+if __name__ == '__main__':
+    unittest.main()
