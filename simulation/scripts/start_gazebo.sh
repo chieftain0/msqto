@@ -4,6 +4,7 @@
 #   bash scripts/start_gazebo.sh                    # worlds/lab.sdf
 #   bash scripts/start_gazebo.sh obstacle_course    # worlds/obstacle_course.sdf
 #   bash scripts/start_gazebo.sh corridor           # worlds/corridor.sdf (ToF-only flight, M3)
+#   bash scripts/start_gazebo.sh loop               # worlds/loop.sdf (ring corridor, SLAM tests)
 #   HEADLESS=1 bash scripts/start_gazebo.sh         # server only, no GUI window
 set -euo pipefail
 sim_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

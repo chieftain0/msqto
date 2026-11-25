@@ -18,6 +18,7 @@ step can be tested in simulation before hardware exists.
 | Imperfect position (noise, drift, delay on ground truth) | done (`--noisy`, M2) |
 | **Position from ToF + IMU only**, no ground truth (corridor) | done, flown in Gazebo 11 Nov (`--estimator tof`, M3, guide 4) |
 | Position from ToF on a known map, any course | next (M4) |
+| SLAM: map + loop closures from the 4 horizontal ToF (NanoSLAM port) | offline test done 25 Nov (guide 6); Gazebo next |
 | Mapping an unknown space, re-planning | later |
 
 Until M3, everything used **ground-truth position** from the simulator. That was

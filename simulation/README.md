@@ -24,6 +24,9 @@ fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002
 5. [docs/5_tof_localization_literature.md](docs/5_tof_localization_literature.md):
    the published ToF localization methods for micro-drones (MCL, NanoSLAM, plane-based
    graph SLAM, tinySLAM), compared, and what they mean for msqto.
+6. [docs/6_nanoslam.md](docs/6_nanoslam.md): NanoSLAM ported to msqto
+   (`msqto_sim/nanoslam`), the loop-closure test flight (`tools/nanoslam_sim.py`) and
+   its results.
 
 ## Quick start (Ubuntu machine, after the one-time setup in guide 2)
 
