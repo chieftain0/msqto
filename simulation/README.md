@@ -35,6 +35,10 @@ fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002
 9. [docs/9_curved_world.md](docs/9_curved_world.md): graph SLAM with cylinders, cones
    and a curved wall (`worlds/curved.sdf`), x/y/z-vs-time plots, why the ToF
    odometry fails there, and why the median (not the mean) per zone column.
+10. [docs/10_localization_explained.md](docs/10_localization_explained.md): **start here
+   for localization**. The whole pipeline end to end (ToF odometry → graph SLAM →
+   correction), and for every part what came from the graph SLAM / NanoSLAM GitHub
+   repositories and what we wrote ourselves.
 
 ## Quick start (Ubuntu machine, after the one-time setup in guide 2)
 
