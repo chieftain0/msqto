@@ -32,7 +32,20 @@ How it works, each time a ToF frame arrives:
                would be 0.3 m/s of noise).
     Measurements that disagree with the prediction by more than `gate` sigmas are
     rejected (a person walking past, a ray clipping a doorway). If an axis rejects
-    everything for a while, the filter re-synchronises to the measurements.
+    everything for resync_s (2 s), the filter re-synchronises to the measurements.
+ 5. Not every surface is a flat wall (docs/9_curved_world.md: pillars, cones, a
+    curved wall). Three checks keep them out:
+      * per frame, a wall's measurement uses only the largest cluster of one sensor's
+        zones agreeing to within flat_tol (3 cm) (optionally spanning meas_width);
+      * a new wall must be flat over learn_width (30 cm) or 3 of 4 columns: a cylinder
+        or a slanted facet never is;
+      * a learned wall that keeps disagreeing while another wall on its axis agrees is
+        forgotten (drop_after frames).
+    Curved surfaces then give no measurements at all: that axis runs on the IMU
+    motion model there (its std grows), and graph SLAM corrects what drift results.
+ 6. Optional (scan_odom): scan-to-scan odometry, msqto_sim/scan_odometry.py. ICP of the
+    horizontal points against a keyframe map gives "moved d since the keyframe", applied
+    to a cloned keyframe state in each axis filter; works on any surface shape.
 
 Frame: x = 0 at the take-off point, y = 0 on the centre line between the two side
 walls seen at take-off (or the take-off point if there are not two), z = height of
@@ -51,10 +64,12 @@ import statistics
 import threading
 from dataclasses import dataclass
 
+from .scan_odometry import ScanOdometry
 from .tof import DIRECTIONS
 from .tof_model import PARAMS, sensor_rays
 
 G = 9.81
+HORIZONTAL = ('front', 'back', 'left', 'right')
 
 
 @dataclass
@@ -71,45 +86,102 @@ class ToFEstimatorConfig:
     learn_margin: float = 0.06  # m per m of range: a hit this close to a known wall is never used to
                                 # learn a NEW wall (covers ~3.5 deg of attitude error)
     rest_z: float = 0.029       # m, base_link height when standing on the floor (model geometry)
+    # Non-flat surfaces (cylinders, cones, curved walls; docs/9_curved_world.md):
+    flat_tol: float = 0.03      # m, zones of one sensor on one wall must agree to within this; the
+                                # largest such cluster is used, the rest (a pillar's edge) dropped
+    learn_width: float = 0.3    # m, a new wall's agreeing zones must span this wide (or 3 of 4 columns):
+                                # a cylinder or a slanted facet is never flat that wide; a far end wall
+                                # seen by only 2 columns still is (2 columns at 4 m span 0.8 m)
+    resync_s: float = 2.0       # s, every wall on an axis rejected this long -> the filter is lost and
+                                # re-synchronises to the walls (shorter: snaps onto a passing pillar)
+    meas_width: float = 0.0     # m (0 = off), a wall measurement's agreeing zones must span this wide (or 3
+                                # columns). Off: the narrow corridor's back wall is often 1 column wide
+    learn_far: float = 1.8      # m, ...and with only 2 columns it must be at least this far away (a far
+                                # end wall); nearer, 2 flat-looking columns may be a cylinder's front
+    extent_margin: float = 0.25 # m, a wall only explains hits within this of the stretch of it seen so
+                                # far (walls are finite: a short flat patch of a cylinder or a curved
+                                # wall must not "explain" hits on a cone 1 m further along)
+    confirm_len: float = 0.6    # m, a learned wall is only used once this much of it has been seen
+                                # flat (within flat_tol): real walls get there at once or after a few
+                                # cm of flight, the flat-looking front of a cylinder or cone never
+    merge_tol: float = 0.08     # m, a new wall this close to a known parallel one extends it instead
+    scan_odom: bool = False     # scan-to-scan odometry (msqto_sim/scan_odometry.py): ICP of the
+                                # horizontal ToF points against the last frames; works on any shape.
+                                # Opt-in (--scan-odom True): see docs/9_curved_world.md, section 5
+    drop_after: int = 0         # (0 = off) a learned wall rejected this many frames in a row while
+                                # another on its axis is accepted is forgotten. Off: it also dropped
+                                # good walls seen far away through gaps
 
 
 class AxisFilter:
-    """Kalman filter on one axis: x = [position, velocity, unmodelled acceleration]."""
+    """Kalman filter on one axis: x = [position, velocity, unmodelled acceleration,
+    position at the last scan keyframe]. The 4th state is a copy ("clone") of the position
+    taken when a scan-odometry keyframe is made; it never moves by itself, so a scan match
+    "moved d since the keyframe" is the exact measurement  position - clone = d."""
+
+    N = 4
 
     def __init__(self, p0, var_p, sigma_acc, sigma_bias):
-        self.x = [p0, 0.0, 0.0]
-        self.P = [[var_p, 0, 0], [0, 0.01, 0], [0, 0, 0.04]]
+        self.x = [p0, 0.0, 0.0, p0]
+        self.P = [[var_p, 0, 0, var_p], [0, 0.01, 0, 0], [0, 0, 0.04, 0], [var_p, 0, 0, var_p]]
         self.sa, self.sb = sigma_acc, sigma_bias
-        self.rejects = 0            # consecutive rejected measurements
+        self.reject_since = None    # time the current run of rejected measurements began
 
     def predict(self, dt, a):
         if dt <= 0:
             return
-        p, v, b = self.x
+        p, v, b, c = self.x
         acc = a + b
-        self.x = [p + v * dt + 0.5 * acc * dt * dt, v + acc * dt, b]
-        F = [[1, dt, 0.5 * dt * dt], [0, 1, dt], [0, 0, 1]]
-        g = [0.5 * dt * dt, dt, 0.0]                # how acceleration noise enters
-        FP = [[sum(F[i][k] * self.P[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
-        self.P = [[sum(FP[i][k] * F[j][k] for k in range(3)) + g[i] * g[j] * self.sa ** 2
-                   for j in range(3)] for i in range(3)]
+        self.x = [p + v * dt + 0.5 * acc * dt * dt, v + acc * dt, b, c]
+        F = [[1, dt, 0.5 * dt * dt, 0], [0, 1, dt, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        g = [0.5 * dt * dt, dt, 0.0, 0.0]           # how acceleration noise enters
+        n = self.N
+        FP = [[sum(F[i][k] * self.P[k][j] for k in range(n)) for j in range(n)] for i in range(n)]
+        self.P = [[sum(FP[i][k] * F[j][k] for k in range(n)) + g[i] * g[j] * self.sa ** 2
+                   for j in range(n)] for i in range(n)]
         self.P[2][2] += self.sb ** 2 * dt
 
-    def update(self, z, sigma, gate):
-        """Correct with a position measurement z (+- sigma). False if rejected."""
+    def clone(self):
+        """New keyframe: the 4th state becomes a copy of the position."""
+        self.x[3] = self.x[0]
+        for j in range(self.N):
+            self.P[3][j] = self.P[0][j]
+        for i in range(self.N):
+            self.P[i][3] = self.P[i][0]
+        self.P[3][3] = self.P[0][0]
+
+    def _apply(self, H, y, S):
+        n = self.N
+        PH = [sum(self.P[i][k] * H[k] for k in range(n)) for i in range(n)]
+        K = [v / S for v in PH]
+        self.x = [self.x[i] + K[i] * y for i in range(n)]
+        self.P = [[self.P[i][j] - K[i] * PH[j] for j in range(n)] for i in range(n)]
+
+    def update(self, z, sigma, gate, t=None, resync_s=2.0):
+        """Correct with a position measurement z (+- sigma) at time t. False if rejected."""
         y = z - self.x[0]
         S = self.P[0][0] + sigma ** 2
         if abs(y) > gate * math.sqrt(S):
-            self.rejects += 1
-            if self.rejects < 15:                   # ~0.5 s of disagreement at 30 Hz
+            # Every measurement on this axis rejected for resync_s: the filter is lost, trust
+            # the measurements again. Not sooner: a pillar or a person passing the sensor
+            # disagrees for a second or so, and snapping onto it is a jump of its size.
+            if self.reject_since is None:
+                self.reject_since = t
+            if t is None or t - self.reject_since < resync_s:
                 return False
-            self.P[0][0] += y * y                   # lost: trust the measurements again
+            self.P[0][0] += y * y
             S = self.P[0][0] + sigma ** 2
-        self.rejects = 0
-        K = [self.P[i][0] / S for i in range(3)]
-        self.x = [self.x[i] + K[i] * y for i in range(3)]
-        row = self.P[0][:]
-        self.P = [[self.P[i][j] - K[i] * row[j] for j in range(3)] for i in range(3)]
+        self.reject_since = None
+        self._apply([1, 0, 0, 0], y, S)
+        return True
+
+    def update_relative(self, d, sigma, gate):
+        """Correct with "moved d (+- sigma) since the keyframe" (scan odometry)."""
+        y = d - (self.x[0] - self.x[3])
+        S = self.P[0][0] - 2 * self.P[0][3] + self.P[3][3] + sigma ** 2
+        if abs(y) > gate * math.sqrt(S):
+            return False
+        self._apply([1, 0, 0, -1], y, S)
         return True
 
     @property
@@ -125,12 +197,16 @@ class Plane:
     name: str
     var: float = 0.0   # uncertainty of coord (m^2): 0 = exact (the floor); learned walls start
                        # with the position uncertainty at the moment they were learned
+    bad: int = 0       # frames in a row this wall disagreed while another on its axis agreed
+    confirmed: bool = True  # used for the position only once confirmed (see confirm_len)
+    lo: float = -math.inf   # stretch of the wall seen so far, along the other horizontal axis
+    hi: float = math.inf    # (x walls: y range; y walls: x range); the floor is unbounded
 
 
 class ToFEstimator:
     """State source for Flight (same .start() / .get() / .true_state() as NoisyTruth)."""
 
-    LOG_COLUMNS = ['est_std_x', 'est_std_y', 'est_std_z', 'est_walls', 'est_rejected']
+    LOG_COLUMNS = ['est_std_x', 'est_std_y', 'est_std_z', 'est_walls', 'est_rejected', 'est_scan']
 
     def __init__(self, tof, imu=None, cfg=None):
         from .bf_link import GroundTruth
@@ -145,6 +221,12 @@ class ToFEstimator:
         self.last_tof_t = None          # IMU-clock time of the last ToF frame
         self.used = 0                   # walls used in the last update
         self.rejected = 0               # measurements rejected in the last update
+        self.dropped = 0                # learned walls forgotten as not flat (total)
+        self.scan = ScanOdometry() if self.cfg.scan_odom else None
+        self.scan_used = 0              # axes the last scan match corrected (log)
+        if self.scan:
+            from .nanoslam.frames import FrameExtractor
+            self.extractor = FrameExtractor(max_range=self.scan.cfg.max_range, min_columns=2)
 
     def start(self):
         self.imu.start()
@@ -155,7 +237,7 @@ class ToFEstimator:
     def log_values(self):
         if self.f is None:
             return ['nan'] * len(self.LOG_COLUMNS)
-        return [f'{a.std:.4f}' for a in self.f] + [str(self.used), str(self.rejected)]
+        return [f'{a.std:.4f}' for a in self.f] + [str(self.used), str(self.rejected), str(self.scan_used)]
 
     def walls(self):
         return [(p.name, 'xyz'[p.axis], round(p.coord, 3)) for p in self.planes]
@@ -180,6 +262,8 @@ class ToFEstimator:
                 for n in new:
                     self.seen[n] = frames[n][0]
                 self._correct(st, new)
+                if self.scan and any(n in HORIZONTAL for n in new):
+                    self._scan_step(st, {n: z for n, (_, z) in frames.items() if n in HORIZONTAL})
                 self.last_tof_t = st['t']
             out = dict(st)
             out['pos'] = tuple(a.x[0] for a in self.f)
@@ -200,6 +284,7 @@ class ToFEstimator:
         self._learn(hits, st)
         for p in self.planes:
             p.var = 0.0 if p.name == 'floor' else 1e-5    # walls seen at start define the frame
+            p.confirmed = True
         # Centre line: if the drone starts in a corridor (two facing side walls < 2 m apart),
         # put y = 0 midway between them. In a wider space (e.g. worlds/loop.sdf, whose start
         # corner sees a wall 3.5 m away) keep the start point as y = 0.
@@ -212,6 +297,35 @@ class ToFEstimator:
                 p.coord -= mid
             self.f[1].x[0] -= mid
         self._correct(st, zones)
+
+    def _scan_step(self, st, zones):
+        """Scan-to-scan odometry: match this frame's horizontal points to the keyframe map
+        and correct x / y with the displacement since the keyframe."""
+        c, sc = self.cfg, self.scan
+        yaw = math.radians(st['yaw'])
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        lines = []                      # one row of points per sensor, in column order
+        for name, z in zones.items():
+            body = self.extractor.points({name: z}, st['roll'], st['pitch'])
+            if body:
+                lines.append([(cy * x - sy * y, sy * x + cy * y) for x, y in body])
+        pts = [p for line in lines for p in line]
+        fx, fy = self.f[0], self.f[1]
+        self.scan_used = 0
+        if sc.map is not None:
+            res = sc.match(pts, (fx.x[0] - fx.x[3], fy.x[0] - fy.x[3]))
+            if res:
+                dx, dy, vx, vy = res
+                if vx is not None:
+                    self.scan_used += fx.update_relative(dx, math.sqrt(vx), c.gate)
+                if vy is not None:
+                    self.scan_used += fy.update_relative(dy, math.sqrt(vy), c.gate)
+        est = (fx.x[0], fy.x[0])
+        sc.add_frame(st['t'], est, lines)
+        if sc.need_keyframe(st['t'], est):
+            sc.make_keyframe(st['t'], est)
+            fx.clone()
+            fy.clone()
 
     def _predict(self, st):
         dt = st['t'] - self.t
@@ -241,6 +355,7 @@ class ToFEstimator:
         c = self.cfg
         hits = self._hits(st, zones)
         pos = [a.x[0] for a in self.f]
+        n = PARAMS['zones_per_side']
         per_plane = {id(p): [] for p in self.planes}
         free = []
         for h in hits:
@@ -254,25 +369,58 @@ class ToFEstimator:
                 # surface where it crosses a known wall's coordinate (a side ray meeting
                 # the tunnel wall just behind the tunnel's entrance face) would claim the
                 # drone is at the same place every frame, whatever it really does.
-                per_plane[id(p)].append(p.coord - rel[p.axis])
+                per_plane[id(p)].append((h[0], h[4] % n, p.coord - rel[p.axis],
+                                         pos[1 - p.axis] + rel[1 - p.axis] if p.axis < 2 else 0.0))
         # On or near the ground the down sensor (3 cm below base_link) is closer than its 4 cm
         # minimum range (-inf), or, in Gazebo, sits just below the floor surface and may see
         # nothing at all (+inf). Either way, with no valid down reading: height ~ rest_z.
         down = zones.get('down')
         if down and not any(math.isfinite(r) and r > 0 for r in down) and (
                 sum(1 for r in down if r == -math.inf) >= len(down) // 2 or self.f[2].x[0] < 0.12):
-            self.f[2].update(c.rest_z + 0.005, 0.01, c.gate)
+            self.f[2].update(c.rest_z + 0.005, 0.01, c.gate, st['t'], c.resync_s)
         self.used = self.rejected = 0
         for axis in range(3):
-            meas = [(p, statistics.median(per_plane[id(p)])) for p in self.planes
-                    if p.axis == axis and len(per_plane[id(p)]) >= 2]
-            accepted = []
-            for p, m in meas:
-                ok = self.f[axis].update(m, math.sqrt(c.sigma_meas ** 2 + p.var), c.gate)
+            meas = []
+            f = self.f[axis]
+            for p in list(self.planes):
+                if p.axis != axis:
+                    continue
+                m, lats = self._flat_measurement(per_plane[id(p)], pos[axis], p.name == 'floor')
+                if m is None:
+                    continue
+                if p.confirmed:
+                    meas.append((p, m, lats))
+                    continue
+                # Candidate wall: never used for the position, only tracked. Where it agrees
+                # with the estimate, it goes on at least as far as these zones; once it is
+                # confirm_len long it is a wall. Disagreeing for drop frames: forget it.
+                if abs(m - f.x[0]) <= c.gate * math.sqrt(f.P[0][0] + c.sigma_meas ** 2 + p.var):
+                    p.lo, p.hi, p.bad = min(p.lo, min(lats)), max(p.hi, max(lats)), 0
+                    if p.hi - p.lo >= c.confirm_len:
+                        p.confirmed = True
+                else:
+                    p.bad += 1
+                    if p.bad >= 10:
+                        self.planes.remove(p)
+            accepted, rejected = [], []
+            for p, m, lats in meas:
+                ok = self.f[axis].update(m, math.sqrt(c.sigma_meas ** 2 + p.var), c.gate, st['t'], c.resync_s)
                 self.used += ok
                 self.rejected += not ok
-                if ok:
-                    accepted.append((p, m))
+                (accepted if ok else rejected).append((p, m))
+                if ok and axis < 2 and lats:                # the wall goes on at least this far
+                    p.lo, p.hi = min(p.lo, min(lats)), max(p.hi, max(lats))
+            # A learned wall that keeps disagreeing while another wall on this axis agrees
+            # was not a flat wall (a curved surface learned where it looked flat): forget it,
+            # rather than let the filter re-synchronise onto it.
+            for p, _ in accepted:
+                p.bad = 0
+            if accepted:
+                for p, _ in rejected:
+                    p.bad += 1
+                    if p.name != 'floor' and 0 < c.drop_after <= p.bad:
+                        self.planes.remove(p)
+                        self.dropped += 1
             # Refine learned walls (a little SLAM): when two or more walls pinned this axis,
             # each learned wall moves towards where the combined estimate says it is. A wall
             # learned a few cm off (estimate error at that moment, or two surfaces 5 cm apart
@@ -287,6 +435,42 @@ class ToFEstimator:
         if free:
             self._learn(free, st)
 
+    def _flat_measurement(self, vals, predicted, floor=False):
+        """One wall's drone-coordinate measurement from this frame's zones on it
+        [(sensor, column, implied coordinate, lateral world coordinate)], as
+        (measurement or None, lateral coordinates of the zones used). Per sensor, the largest cluster
+        of zones agreeing to within flat_tol (ties: nearest the prediction); a flat wall
+        gives one tight cluster, a pillar in front of it or a sloped / curved surface
+        spreads the values and only the flat part (if any) is kept. For walls the cluster
+        must span meas_width (or 3 of 4 columns); the floor (down sensor) need not."""
+        tol, n = self.cfg.flat_tol, PARAMS['zones_per_side']
+        by_sensor = {}
+        for name, col, v, lat in vals:
+            by_sensor.setdefault(name, []).append((v, col, lat))
+        out = []
+        for group in by_sensor.values():
+            group.sort()
+            best = None
+            for i in range(len(group)):
+                j = i
+                while j + 1 < len(group) and group[j + 1][0] - group[i][0] <= tol:
+                    j += 1
+                g = group[i:j + 1]
+                if len(g) < 2:
+                    continue
+                if not floor and len({col for _, col, _ in g}) < max(3, (3 * n + 3) // 4):
+                    lat = [x for _, _, x in g]
+                    if max(lat) - min(lat) < self.cfg.meas_width:
+                        continue
+                key = (len(g), -abs(statistics.median(v for v, _, _ in g) - predicted))
+                if best is None or key > best[0]:
+                    best = (key, g)
+            if best:
+                out.extend(best[1])
+        if len(out) < 2:
+            return None, []
+        return statistics.median(v for v, _, _ in out), [x for _, _, x in out]
+
     def _plane_of(self, hit, pos, learning=False):
         """(known wall this zone hit, or None; hit point relative to the drone). Grazing hits
         count too: a ray 7.5 deg off the corridor axis meets a side wall 3.8 m away, and
@@ -299,6 +483,10 @@ class ToFEstimator:
         rel = [off[i] + r * d[i] for i in range(3)]
         best = None
         for p in self.planes:
+            if p.axis < 2:
+                lat = pos[1 - p.axis] + rel[1 - p.axis]
+                if not p.lo - self.cfg.extent_margin <= lat <= p.hi + self.cfg.extent_margin:
+                    continue                    # beyond the stretch of this wall seen so far
             err = abs(pos[p.axis] + rel[p.axis] - p.coord)
             # As tight as the uncertainty allows: walls are infinite planes here, so a hit on
             # the end wall near a corner is also close to the side wall's plane.
@@ -333,6 +521,16 @@ class ToFEstimator:
             mean = [sum(d[i] for _, d, _, _ in rays) / len(rays) for i in range(3)]
             axis = max(range(3), key=lambda i: abs(mean[i]))
             facing = 1 if mean[axis] > 0 else -1
+            lateral = {k: off[1 - axis] + r * d[1 - axis] for off, d, r, k in rays} if axis < 2 else {}
+            rng = {k: r for _, _, r, k in rays}
+
+            def wide(group):
+                if len({k % n for _, k in group}) >= max(3, (3 * n + 3) // 4):
+                    return True
+                if axis == 2:
+                    return False
+                lat = [lateral[k] for _, k in group]
+                return max(lat) - min(lat) >= c.learn_width and min(rng[k] for _, k in group) >= c.learn_far
             pts = sorted((pos[axis] + off[axis] + r * d[axis], k) for off, d, r, k in rays
                          if d[axis] * facing > 0.7)
             # The largest cluster of zones agreeing to within learn_spread, spanning at least
@@ -346,12 +544,25 @@ class ToFEstimator:
                     j += 1
                 group = pts[i:j + 1]
                 if (len(group) >= c.min_zones and len({k // n for _, k in group}) >= 2
-                        and len({k % n for _, k in group}) >= 2 and (best is None or len(group) > len(best))):
+                        and len({k % n for _, k in group}) >= 2 and wide(group)
+                        and (best is None or len(group) > len(best))):
                     best = group
             if best is None:
                 continue
             coord = statistics.median(v for v, _ in best)
-            if any(p.axis == axis and p.facing == facing and abs(p.coord - coord) < 0.5 for p in self.planes):
-                continue                                           # already known (or nearly)
+            lo, hi = -math.inf, math.inf
+            if axis < 2:
+                lats = [pos[1 - axis] + lateral[k] for _, k in best]
+                lo, hi = min(lats), max(lats)
+            same = [p for p in self.planes if p.axis == axis and p.facing == facing]
+            near = [p for p in same if abs(p.coord - coord) < c.merge_tol]
+            if near:                                               # a new stretch of a known wall
+                p = min(near, key=lambda p: abs(p.coord - coord))
+                p.lo, p.hi = min(p.lo, lo), max(p.hi, hi)
+                continue
+            m = c.extent_margin
+            if any(abs(p.coord - coord) < 0.5 and p.lo - m <= hi and lo <= p.hi + m for p in same):
+                continue                                           # nearly known, right here
             var = self.f[axis].P[0][0] + (c.learn_spread / 2) ** 2
-            self.planes.append(Plane(axis, coord, facing, f'{name}@{"xyz"[axis]}={coord:+.2f}', var))
+            self.planes.append(Plane(axis, coord, facing, f'{name}@{"xyz"[axis]}={coord:+.2f}', var,
+                                     confirmed=axis == 2 or hi - lo >= c.confirm_len, lo=lo, hi=hi))

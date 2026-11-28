@@ -175,6 +175,8 @@ class SparseGraphSLAM:
         if start is None:
             return None
         pts = self._points_in(mid, range(start, n))
+        if len(pts) < 30:                      # too little seen along the last stretch to match
+            return None
         if len(pts) > c.max_query_points:
             step = len(pts) / c.max_query_points
             pts = [pts[int(k * step)] for k in range(c.max_query_points)]

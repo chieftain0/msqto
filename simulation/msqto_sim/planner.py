@@ -1,6 +1,6 @@
 """Grid path planning on a known map, read straight from a Gazebo world file.
 
-    world SDF --load_obstacles--> boxes/cylinders --OccupancyGrid--> 2-D grid at flight height
+    world SDF --load_obstacles--> boxes/cylinders/cones --OccupancyGrid--> 2-D grid at flight height
               --astar--> chain of grid cells --shortcut--> a few straight-line waypoints
 
 Only <collision> shapes of static models count as obstacles (visual-only models do not).
@@ -57,9 +57,10 @@ class Pose:
 @dataclass
 class Obstacle:
     name: str
-    kind: str            # 'box' or 'cylinder'
+    kind: str            # 'box', 'cylinder' or 'cone'
     pose: Pose           # centre of the shape in the world
-    size: tuple          # box: (sx, sy, sz); cylinder: (radius, length)
+    size: tuple          # box: (sx, sy, sz); cylinder: (radius, length);
+                         # cone: (base radius, length), base at z = -length/2, tip at +length/2 (SDF)
 
     def half_extents(self):
         if self.kind == 'box':
@@ -79,6 +80,8 @@ class Obstacle:
         if self.kind == 'box':
             hx, hy, hz = self.half_extents()
             return abs(lx) <= hx + grow and abs(ly) <= hy + grow and abs(lz) <= hz + grow
+        if self.kind == 'cone':
+            return self.distance(p) <= grow
         r, length = self.size
         return math.hypot(lx, ly) <= r + grow and abs(lz) <= length / 2 + grow
 
@@ -99,6 +102,8 @@ class Obstacle:
             if t0 > t1 or t1 < 0:
                 return None
             return max(0.0, t0)
+        if self.kind == 'cone':
+            return self._raycast_cone(o, d, origin)
         r, length = self.size
         hits = []
         a = d[0] ** 2 + d[1] ** 2                      # side: |o_xy + t d_xy| = r
@@ -120,17 +125,51 @@ class Obstacle:
         hits = [t for t in hits if t >= 0]
         return min(hits) if hits else None
 
+    def _raycast_cone(self, o, d, origin):
+        R, length = self.size
+        h, k2 = length / 2, (R / length) ** 2          # surface: x^2 + y^2 = k^2 (h - z)^2, -h <= z <= h
+        hits = []
+        w = h - o[2]
+        a = d[0] ** 2 + d[1] ** 2 - k2 * d[2] ** 2
+        b = 2 * (o[0] * d[0] + o[1] * d[1] + k2 * w * d[2])
+        c = o[0] ** 2 + o[1] ** 2 - k2 * w * w
+        if abs(a) > 1e-12:
+            disc = b * b - 4 * a * c
+            roots = [] if disc < 0 else [(-b - math.sqrt(disc)) / (2 * a), (-b + math.sqrt(disc)) / (2 * a)]
+        else:
+            roots = [-c / b] if abs(b) > 1e-12 else []
+        hits += [t for t in roots if -h <= o[2] + t * d[2] <= h]   # the real cone, not its mirror image
+        if abs(d[2]) > 1e-12:                          # base disc
+            t = (-h - o[2]) / d[2]
+            if math.hypot(o[0] + t * d[0], o[1] + t * d[1]) <= R:
+                hits.append(t)
+        if self.contains(origin):
+            return 0.0
+        hits = [t for t in hits if t >= 0]
+        return min(hits) if hits else None
+
     def distance(self, p):
         """Distance (m) from world point p to the shape's surface; 0 if inside."""
         lx, ly, lz = self.pose.inverse_apply(p)
         if self.kind == 'box':
             return math.hypot(*(max(0.0, abs(v) - h) for v, h in zip((lx, ly, lz), self.half_extents())))
+        if self.kind == 'cone':                        # 2-D: the triangle (0,-h) (R,-h) (0,h) in (rho, z)
+            R, length = self.size
+            h, rho = length / 2, math.hypot(lx, ly)
+            if -h <= lz <= h and rho <= R * (h - lz) / length:
+                return 0.0
+
+            def seg(ax, az, bx, bz):
+                ux, uz = bx - ax, bz - az
+                s = max(0.0, min(1.0, ((rho - ax) * ux + (lz - az) * uz) / (ux * ux + uz * uz)))
+                return math.hypot(rho - ax - s * ux, lz - az - s * uz)
+            return min(seg(0.0, -h, R, -h), seg(R, -h, 0.0, h))
         r, length = self.size
         return math.hypot(max(0.0, math.hypot(lx, ly) - r), max(0.0, abs(lz) - length / 2))
 
 
 def load_obstacles(world_sdf):
-    """All box/cylinder collisions of static models in a world file."""
+    """All box/cylinder/cone collisions of static models in a world file."""
     world = ET.parse(world_sdf).getroot().find('world')
     obstacles = []
     for model in world.findall('model'):
@@ -149,6 +188,9 @@ def load_obstacles(world_sdf):
                 elif geom.find('cylinder') is not None:
                     size = (float(geom.findtext('cylinder/radius')), float(geom.findtext('cylinder/length')))
                     obstacles.append(Obstacle(name, 'cylinder', pose, size))
+                elif geom.find('cone') is not None:
+                    size = (float(geom.findtext('cone/radius')), float(geom.findtext('cone/length')))
+                    obstacles.append(Obstacle(name, 'cone', pose, size))
     return obstacles
 
 

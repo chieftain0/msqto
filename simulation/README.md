@@ -32,6 +32,9 @@ fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002
 8. [docs/8_graph_slam_explained.md](docs/8_graph_slam_explained.md): how graph SLAM
    works, step by step with worked numbers, our implementation, and flying it in
    Gazebo (`fly.py --estimator graphslam`).
+9. [docs/9_curved_world.md](docs/9_curved_world.md): graph SLAM with cylinders, cones
+   and a curved wall (`worlds/curved.sdf`), x/y/z-vs-time plots, why the ToF
+   odometry fails there, and why the median (not the mean) per zone column.
 
 ## Quick start (Ubuntu machine, after the one-time setup in guide 2)
 

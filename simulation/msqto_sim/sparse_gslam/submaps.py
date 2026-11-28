@@ -77,6 +77,8 @@ class Submap:
     def match(self, pts, guess, lin=0.6, ang=math.radians(12)):
         """Best pose of the multiscan's frame in this submap's frame near `guess`.
         Returns (score 0..1 from the coarse kernel grid, pose)."""
+        if not pts:
+            return 0.0, guess
         score, pose = self._search(self.grid, self.res, pts, guess, lin, self.res, ang, math.radians(2))
         refined, rms, matched = icp(self.points, pts, init=pose, iterations=15, max_dist=2 * self.res)
         moved = math.dist(refined[:2], pose[:2])

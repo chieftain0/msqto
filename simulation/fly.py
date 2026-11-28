@@ -73,7 +73,10 @@ def add_dataclass_options(parser, cls, skip=(), prefix=''):
     """--kp-z, --xy-speed, ... straight from the Gains / FlightConfig defaults."""
     for f in dataclasses.fields(cls):
         if f.name not in skip:
-            parser.add_argument('--' + prefix + f.name.replace('_', '-'), type=type(f.default), default=f.default,
+            kind = type(f.default)
+            if kind is bool:            # bool('False') is True: parse the words instead
+                kind = lambda v: v.strip().lower() in ('1', 'true', 'yes', 'on')  # noqa: E731
+            parser.add_argument('--' + prefix + f.name.replace('_', '-'), type=kind, default=f.default,
                                 dest=prefix.replace('-', '_') + f.name, help=f'(default {f.default})')
 
 
@@ -207,6 +210,8 @@ def main():
         status = 'ABORTED: Ctrl+C'
     except Exception as e:  # noqa: BLE001 - always disarm, whatever went wrong
         status = f'ABORTED ({type(e).__name__}): {e}'
+        import traceback
+        traceback.print_exc()
     finally:
         fl.rc.kill()
         fl.close_log()

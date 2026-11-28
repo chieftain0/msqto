@@ -225,6 +225,27 @@ class ObstacleDistance(unittest.TestCase):
         cyl = planner.Obstacle('c', 'cylinder', planner.Pose(t=(0, 0, 0.5)), (0.1, 1.0))
         self.assertAlmostEqual(cyl.distance((0, 0.3, 0.5)), 0.2)
 
+    def test_cone(self):
+        """SDF cone: base radius 0.6 on the floor, tip at 1.6 m; also upside down (roll pi)."""
+        cone = planner.Obstacle('k', 'cone', planner.Pose(t=(0, 0, 0.8)), (0.6, 1.6))
+        for z, r in ((0.0, 0.6), (0.8, 0.3), (1.2, 0.15)):
+            self.assertAlmostEqual(cone.raycast((-2, 0, z), (1, 0, 0)), 2 - r)   # horizontal ToF beam
+        self.assertAlmostEqual(cone.raycast((0, 0, 3), (0, 0, -1)), 1.4)        # onto the tip
+        self.assertIsNone(cone.raycast((-2, 0, 1.7), (1, 0, 0)))               # above the tip
+        self.assertTrue(cone.contains((0.25, 0, 0.8)) and not cone.contains((0.35, 0, 0.8)))
+        self.assertAlmostEqual(cone.distance((0, 0, 2.0)), 0.4)
+        flipped = planner.Obstacle('k', 'cone', planner.Pose(planner._rpy_matrix(math.pi, 0, 0), (0, 0, 0.8)),
+                                   (0.6, 1.6))
+        self.assertAlmostEqual(flipped.raycast((-2, 0, 1.2), (1, 0, 0)), 2 - 0.45)
+        # a beam tilted 20 deg up hits the upright cone further away than a level one
+        up = (math.cos(math.radians(20)), 0, math.sin(math.radians(20)))
+        self.assertGreater(cone.raycast((-1, 0, 0.8), up), cone.raycast((-1, 0, 0.8), (1, 0, 0)))
+
+    def test_curved_world(self):
+        kinds = [o.kind for o in planner.load_obstacles(SIM / 'worlds/curved.sdf')]
+        self.assertEqual(kinds.count('cone'), 3)
+        self.assertEqual(kinds.count('cylinder'), 3)
+
 
 class Cascade(unittest.TestCase):
     def test_position_loop_is_velocity_loop_with_p_on_position(self):
@@ -349,12 +370,13 @@ class ToFEstimation(unittest.TestCase):
         # floor, back wall 0.5 m behind, side walls at +-0.5: and no phantom wall ahead
         self.assertEqual(walls, [('x', -0.5), ('y', -0.5), ('y', 0.5), ('z', 0.0)])
 
-    def fly_corridor(self, yaw_error_deg=0.0):
+    def fly_corridor(self, yaw_error_deg=0.0, world='corridor', laps=None, **cfg):
         import csv as csv_mod
         import tempfile
         from msqto_sim import flight, tof
         from msqto_sim.tof_estimate import ToFEstimator
-        world = SIM / 'worlds/corridor.sdf'
+        mission = SIM / f'missions/{world}.json'
+        world = SIM / f'worlds/{world}.sdf'
         drone = self.dry_run.install(world)
 
         class Imu:                         # the IMU's heading can be off by a few degrees
@@ -366,9 +388,12 @@ class ToFEstimation(unittest.TestCase):
                 return dict(st, yaw=st['yaw'] + yaw_error_deg), age
 
         tof_array = tof.ToFArray()
-        est = ToFEstimator(tof_array, imu=Imu())
+        from msqto_sim.tof_estimate import ToFEstimatorConfig
+        est = ToFEstimator(tof_array, imu=Imu(), cfg=ToFEstimatorConfig(**cfg))
         est.true_state = lambda: drone.get()[0]
-        spec = json.loads((SIM / 'missions/corridor.json').read_text())
+        spec = json.loads(mission.read_text())
+        if laps:
+            spec['waypoints'] = spec['waypoints'][:laps]
         with tempfile.TemporaryDirectory() as tmp:
             fl = flight.Flight(cfg=flight.FlightConfig(log_dir=Path(tmp)), tof=tof_array, source=est)
             fl.preflight()
@@ -389,6 +414,14 @@ class ToFEstimation(unittest.TestCase):
         self.assertLess(rms, 0.03)
         self.assertLess(worst, 0.08)
         self.assertGreater(gap, 0.25)      # never strayed towards a side wall
+
+    def test_curved_world_scan_odometry(self):
+        # Cylinders, cones and a curved wall (docs/9_curved_world.md). With 0.5 s holds the
+        # drone spends ~15 s in the curve with no flat wall; the wall estimator alone drifts
+        # ~1.5 m there and hits the wall. Scan-to-scan odometry uses the curved surfaces.
+        rms, worst, _ = self.fly_corridor(world='curved', laps=7, scan_odom=True)
+        self.assertLess(rms, 0.25)
+        self.assertLess(worst, 0.45)
 
     def test_corridor_with_yaw_error(self):
         # 3 deg of heading error: no phantom walls, the estimate stays within a few cm.
