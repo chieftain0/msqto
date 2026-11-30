@@ -44,7 +44,17 @@ class StickMapping(unittest.TestCase):
         roll, pitch = ctl.position((0.5, 0.5), st)
         self.assertAlmostEqual(roll, -2.2701845952174042, places=9)
         self.assertAlmostEqual(pitch, 4.002488375895126, places=9)
-        self.assertAlmostEqual(ctl.heading(10.0, st), 1603.1865014522382, places=9)
+        self.assertAlmostEqual(OuterLoop(Gains(yaw_deadband_deg=0.0)).heading(10.0, st),
+                               1603.1865014522382, places=9)
+
+    def test_yaw_deadband(self):
+        ctl = OuterLoop(Gains(yaw_deadband_deg=2.0))
+        st = {'yaw': 30.0}
+        self.assertEqual(ctl.heading(31.9, st), 1500.0)      # inside the band: stick centred
+        self.assertEqual(ctl.heading(28.1, st), 1500.0)
+        # outside it the band is subtracted: 25 deg off acts like 23 deg with no band
+        self.assertAlmostEqual(ctl.heading(5.0, st),
+                               OuterLoop(Gains(yaw_deadband_deg=0.0)).heading(7.0, st), places=9)
 
     def test_velocity_feedforward(self):
         # Drone exactly on a setpoint that moves at the drone's speed: no correction needed.

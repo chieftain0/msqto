@@ -59,6 +59,7 @@ class Gains:
     ki_vel: float = 0.0         # (m/s^2) per (m/s * s): removes steady velocity error (wind, drag)
     kp_yaw: float = 2.0         # (deg/s) per degree of heading error
     max_yaw_rate: float = 60.0  # deg/s, limit on the commanded turn rate
+    yaw_deadband_deg: float = 2.0   # heading error ignored (stick centred) below this
     max_acc: float = 2.0        # horizontal acceleration limit, m/s^2
     max_tilt: float = 12.0      # tilt limit, deg
     thr_min_air: float = 1150.0
@@ -135,6 +136,12 @@ class OuterLoop:
         steadily turning heading by lagging behind it (lag = turn rate / kp_yaw, e.g.
         34 deg/s on the helix -> 17 deg)."""
         err = (yaw_sp - st['yaw'] + 180.0) % 360.0 - 180.0   # + : need to turn left (CCW)
+        # Deadband: in Gazebo + Betaflight SITL, constant small corrections around a held
+        # heading grew into a +-7 deg, 2.5 Hz yaw wobble (flight 20261130_154909; gone
+        # with kp_yaw 0). Errors inside the band leave the stick centred; outside it the
+        # band is subtracted, so the command still starts from zero (no jump).
+        db = self.g.yaw_deadband_deg
+        err = math.copysign(max(0.0, abs(err) - db), err)
         lim = self.g.max_yaw_rate
         rate_ccw = max(-lim, min(lim, rate_ff + self.g.kp_yaw * err))
         return RC_MID - rate_to_deflection(rate_ccw) * 500.0  # yaw stick right = clockwise
