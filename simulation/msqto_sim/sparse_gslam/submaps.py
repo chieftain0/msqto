@@ -40,7 +40,9 @@ class Submap:
         for x, y in points:
             c = (math.floor(x / res), math.floor(y / res))
             hits[c] = hits.get(c, 0) + 1
-        return {c: 1 - 1 / (1 + HIT_ODDS ** h) for c, h in hits.items()}
+        # min(h, 60): occupancy is already 1.0 to float precision after ~45 hits, and
+        # HIT_ODDS ** h overflows past ~840 (a drone hovering in place, Gazebo 20261130_222103).
+        return {c: 1 - 1 / (1 + HIT_ODDS ** min(h, 60)) for c, h in hits.items()}
 
     @staticmethod
     def _kernel(grid):

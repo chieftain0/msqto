@@ -103,6 +103,11 @@ class LandmarkGraphTest(unittest.TestCase):
 
 
 class SubmapMatching(unittest.TestCase):
+    def test_many_hits_in_one_cell(self):
+        # A drone hovering in place hits one cell >840 times: used to overflow.
+        sm = Submap(0, [(0.05, 0.05)] * 2000)
+        self.assertAlmostEqual(max(sm.grid.values()), 1.0)
+
     def test_finds_offset(self):
         rng = random.Random(2)
         sm = Submap(0, wall_points(rng))
