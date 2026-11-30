@@ -166,6 +166,33 @@ Removing that IMU-only stretch is what option (b) is for: **scan-to-scan odometr
 2. Estimate a small yaw correction in the ICP (or reject frames whose residual says the heading is off).
 3. Test 8 × 8 zones (Gazebo model and `tof_model`), and ask whether the hardware can run 8 × 8.
 
+### 6. Known limitation: phantom walls on cones (Gazebo, 30 Nov 2026)
+
+**Status: not fixed.** The curved world is a stress test only; the real test uses flat walls, where graph SLAM gives 1.1 cm (perfect gyro) and 7.1 cm (0.1°/s gyro drift) in Gazebo.
+
+**What happened.** Gazebo flight `flight_waypoints_20261130_222103` (`missions/curved.json`, graph SLAM) was fine for lap 1 and the start of lap 2 (1–15 cm). At 64 s the estimate jumped 17 cm south in 0.3 s. The drone steered north to "correct" it, drifted 1.1 m, and touched `island_cone`. It later got stuck against the north wall, about 1.9 m from where it thought it was. Graph SLAM did not help, because it builds on the same odometry: 147 cm RMSE against 144 cm for odometry alone.
+
+**Cause.**
+- On lap 2 the drone was about 5 cm further south than on lap 1. From there, the left sensor saw `island_cone` about 1.4 m away.
+- In a single frame, its zones lined up within `learn_spread` (4 cm) across 0.75 m. That is longer than `confirm_len` (0.6 m), so the cone was **confirmed at once as a flat wall** at y ≈ 1.34.
+- As the drone moved on, the cone's curve made that "wall" drift. Each frame's change was within the 4σ gate, so it pulled the estimate away step by step.
+- Reproduced offline: a scripted pass 10 cm south of the lap-1 line gives the same −17 cm jump at x ≈ 1.65 m.
+
+**Fix tried, not kept.** A wall first seen from more than 1 m away, on an axis another wall already pins, must keep a constant offset while the drone flies 0.3 m before it is used. Results:
+
+| Test | Before | With the fix |
+|---|---|---|
+| Offline pass, 10 cm south | −17 cm | −2.2 cm |
+| Flat loop, graph SLAM | 0.8 cm | 0.8 cm |
+| Flat loop with gyro drift | 5.4 cm | 5.4 cm |
+| Curved world, graph SLAM (dry run) | 5.2 cm | 780 cm (diverges) |
+
+The current code also learns phantom walls on the island cones. In the curved east end there is no real flat wall, and those phantoms happen to land close enough to give y a usable fix. So the curved world's 5 cm dry-run result partly relies on them. Changing when they are confirmed changes how they form, and that run diverges.
+
+**What a real fix needs.** Never learn walls on curved objects. Instead, use scan matching (section 5) wherever no flat wall is visible. That is a redesign of how odometry handles curves, not a parameter change.
+
+**Also fixed from this flight:** the drone hovering blocked in front of an obstacle hit one map cell more than 840 times. That overflowed the SLAM occupancy grid and stopped the SLAM thread. The hit count is now capped (commit `bf3a1bb`).
+
 ## Why the median, not the mean (the "boundary layer" problem)
 
 Each ToF sensor has a grid of zones. For each column we use only the middle rows, which look roughly horizontal. We keep **one** distance per column: the median of those rows (NanoSLAM's rule, `nanoslam/frames.py`, also used by graph SLAM).
