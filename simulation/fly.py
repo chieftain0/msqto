@@ -16,6 +16,7 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # M3: corridor world, ToF only
   /usr/bin/python3 fly.py waypoints missions/loop.json --estimator graphslam # loop world, ToF + graph SLAM
   /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original  # the original C++
+  /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude ros2 --position ros2
                                     # sparse-gslam, live (start sparse_gslam_ros/run_live.sh first)
 
 Every run writes logs/flight_<mission>_<time>.csv; plot it with tools/plot_flight.py.
@@ -114,6 +115,10 @@ def main():
                     help='with --estimator tof / graphslam / graphslam-original: roll, pitch, yaw from '
                          "Gazebo's perfect attitude (default), or from the drone's noisy IMU through "
                          'ROS 2 imu_filter_madgwick + robot_localization (start ros2_localization/run.sh)')
+    ap.add_argument('--position', choices=['slam', 'ros2'], default='slam',
+                    help='with --estimator graphslam-original --attitude ros2: fly on the original '
+                         "sparse-gslam's corrected pose (default), or on robot_localization's map EKF, "
+                         'which fuses that pose with the IMU and the ToF velocity (step B)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
@@ -135,6 +140,8 @@ def main():
         if lowest < 0.15:
             ap.error(f'lowest waypoint is {lowest:.2f} m above the floor; the drone cannot fly that low '
                      f'reliably. Raise it with --z-offset {0.3 - lowest:.2f}')
+    if args.position == 'ros2' and (args.estimator != 'graphslam-original' or args.attitude != 'ros2'):
+        ap.error('--position ros2 needs --estimator graphslam-original --attitude ros2')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
     if args.estimator in ('tof', 'graphslam', 'graphslam-original'):
         if args.tof is False:
@@ -179,6 +186,11 @@ def main():
             source = OriginalGraphSlamSource(source, tof_array, src_cfg)
             print(f'[info] ... corrected by the ORIGINAL sparse-gslam (C++, Docker: sparse_gslam_ros/run_live.sh); '
                   f'test odometry errors: scale {src_cfg.odom_scale:+.0%}, gyro bias {src_cfg.gyro_bias_dps} deg/s')
+            if args.position == 'ros2':
+                from msqto_sim.ros2_fused import Ros2FusedSource
+                source = Ros2FusedSource(source, imu)
+                print('[info] ... fused by robot_localization (map EKF: IMU + ToF velocity + SLAM pose); '
+                      'flying on the map EKF')
     fl = Flight(gains, cfg, tof_array, source)
 
     status = 'COMPLETE'

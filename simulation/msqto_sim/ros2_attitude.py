@@ -30,6 +30,8 @@ class Ros2Attitude:
         self.att = None                 # (t, roll, pitch, yaw, yaw rate, x, y, vx, vy), rad
         self.last = None                # last (estimate, truth) for the log
         self.imu_sent = 0
+        self.fused = None               # map EKF (step B): (t, x, y, yaw rad, vx, vy body)
+        self.push_b = None
 
     def start(self):
         import zmq
@@ -78,6 +80,23 @@ class Ros2Attitude:
                 v = struct.unpack('<9d', data)
                 with self.lock:
                     self.att = v
+            elif len(data) == 48:
+                v = struct.unpack('<6d', data)
+                with self.lock:
+                    self.fused = v
+
+    # ---------------------------------------------------------------- step B (Ros2FusedSource)
+    def send_b(self, kind, t, a, b, c=0.0):
+        """kind 0: body velocity (vx, vy); kind 1: SLAM pose (x, y, yaw rad) of the frame at t."""
+        if self.push_b is None:
+            self.push_b = self._zmq.Context.instance().socket(self._zmq.PUSH)
+            self.push_b.setsockopt(self._zmq.LINGER, 0)
+            self.push_b.setsockopt(self._zmq.SNDHWM, 200)
+            self.push_b.connect(f'tcp://{self.host}:5612')
+        try:
+            self.push_b.send(struct.pack('<5d', kind, t, a, b, c), self._zmq.NOBLOCK)
+        except self._zmq.Again:
+            pass
 
     def get(self):
         st, age = self.truth.get()

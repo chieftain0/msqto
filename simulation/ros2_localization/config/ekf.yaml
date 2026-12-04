@@ -1,8 +1,14 @@
-# robot_localization EKF (https://github.com/cra-ros-pkg/robot_localization), parameters only.
-# Frames (REP-105): base_link = the drone; odom = smooth, drifting frame the EKF integrates in;
-# map = the corrected frame, which graph SLAM provides (map -> odom).
-# Step A: the IMU only (orientation from imu_filter_madgwick, yaw rate from the gyro).
-# Step B adds the ICP odometry as twist0 / pose0.
+# robot_localization EKFs (https://github.com/cra-ros-pkg/robot_localization), parameters only.
+# Frames (REP-105):
+#   base_link  the drone
+#   odom       smooth, continuous frame: never jumps, but drifts
+#   map        the corrected frame: anchored by graph SLAM, can jump when SLAM corrects
+# Two EKF instances, the package's documented setup for odometry + a global position source:
+#   ekf_filter_node (odom EKF): IMU + ToF velocity               -> odometry/filtered, tf odom -> base_link
+#   ekf_map_node    (map EKF):  IMU yaw rate + ToF velocity
+#                               + the ORIGINAL sparse-gslam pose  -> odometry/map,      tf map -> odom
+# Step A uses the odom EKF's attitude only. Step B (fly.py --position ros2) flies on the map EKF.
+
 ekf_filter_node:
   ros__parameters:
     frequency: 50.0
@@ -20,3 +26,37 @@ ekf_filter_node:
     imu0_relative: false
     imu0_queue_size: 20
     imu0_remove_gravitational_acceleration: true
+
+    # body-frame velocity from the ToF estimate (step B; absent in step A, which is fine)
+    twist0: odom/twist
+    twist0_config: [false, false, false, false, false, false, true,  true,  false, false, false, false, false, false, false]
+    twist0_queue_size: 10
+
+ekf_map_node:
+  ros__parameters:
+    frequency: 50.0
+    two_d_mode: true
+    publish_tf: true            # map -> odom (needs odom -> base_link from the odom EKF)
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_link
+    world_frame: map
+    # SLAM answers a few frames late: keep 2 s of history and re-run the filter from the
+    # measurement's time stamp when a late pose arrives
+    smooth_lagged_data: true
+    history_length: 2.0
+
+    imu0: imu/data
+    # yaw RATE only: absolute yaw here comes from SLAM (the IMU's yaw is the gyro's drifting integral)
+    imu0_config: [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
+    imu0_queue_size: 20
+    imu0_remove_gravitational_acceleration: true
+
+    twist0: odom/twist
+    twist0_config: [false, false, false, false, false, false, true,  true,  false, false, false, false, false, false, false]
+    twist0_queue_size: 10
+
+    # the original sparse-gslam's corrected pose (x, y, yaw), one per SLAM frame (7.5 Hz)
+    pose0: slam/pose
+    pose0_config: [true,  true,  false, false, false, true,  false, false, false, false, false, false, false, false, false]
+    pose0_queue_size: 10

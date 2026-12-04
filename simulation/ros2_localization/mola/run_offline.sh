@@ -39,7 +39,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_HOME=/tmp/.ros \
         --state-estimator-param-file \$share/state-estimator-params/state-estimation-simple.yaml \
         --input-rosbag2 \$bag --lidar-sensor-label /lidar --skip-first-n ${SKIP_FIRST:-0} \
         --output-tum-path /sim/$dir/$tag.tum > /sim/$dir/$tag.out 2>&1 \
-      || { echo 'MOLA failed; last lines:'; tail -30 /sim/$dir/$tag.out; exit 1; }
-    tail -5 /sim/$dir/$tag.out
+      || { echo 'MOLA stopped early:'; grep -A2 'Message:' /sim/$dir/$tag.out | head -3;
+           grep 'Run totals' /sim/$dir/$tag.out || true; echo '(scoring the trajectory up to that point)'; }
 "
 python3 tools/mola_offline.py score "$log" --tag "$tag"

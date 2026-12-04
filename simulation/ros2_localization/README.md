@@ -5,13 +5,19 @@ This replaces our own odometry, step by step, with standard ROS 2 packages. They
 | Step | What | Status |
 |---|---|---|
 | A | raw IMU → `imu_filter_madgwick` (orientation) → `robot_localization` EKF; replaces Gazebo's perfect attitude | this folder |
-| B | an ICP package for x / y, fused in the same EKF | next |
+| B | x / y: the ORIGINAL sparse-gslam's pose fused in a second (map) EKF with the IMU and the ToF velocity; fly on it (`--position ros2`) | this folder |
 | C | the EKF's odometry fed to the original graph SLAM (`sparse_gslam_ros/`) | after B |
 
 **Frames** (REP-105):
 - `base_link` is the drone.
 - `odom` is the smooth frame the EKF integrates in. It never jumps, but it drifts.
 - `map` is the corrected frame. Graph SLAM publishes `map → odom`.
+
+Two instances of the same `robot_localization` EKF, the package's documented setup for odometry plus a global position source (`config/ekf.yaml`):
+- **odom EKF** (`ekf_filter_node`): IMU + ToF velocity → `odometry/filtered`, tf `odom → base_link`. It never jumps; it gives the attitude (step A).
+- **map EKF** (`ekf_map_node`): IMU yaw rate + ToF velocity + the original sparse-gslam's corrected pose (x, y, yaw) → `odometry/map`, tf `map → odom`. The drone flies on it in step B.
+
+**Why not an ICP package for step B:** MOLA LiDAR odometry (mp2p_icp) was tried offline on recorded ToF frames (`mola/`). With ~66 points within 1.5 m, often a single wall, its ICP is ill-conditioned: 405 cm RMSE, jumps of up to 3 m, then a crash (`inverse_LLt`: matrix not positive-definite). Generic ICP odometry assumes dense scans. Sparse-gslam is built for this sensing, so its pose is the x / y measurement.
 
 **The IMU:** a standard Gazebo IMU sensor on the drone (`models/msqto/model.sdf`, topic `/msqto/imu`, 200 Hz) with typical MEMS noise and a random gyro bias of about 0.1°/s per run. Every world loads `gz-sim-imu-system`. On the real drone the raw IMU will have to come from the flight controller instead. Note that Betaflight's `MSP_RAW_IMU` reports gyro rates in whole °/s, too coarse for this, so that needs a different route.
 
@@ -22,7 +28,7 @@ There's **no magnetometer**, so yaw comes from integrating the gyro and drifts w
 | `Dockerfile` | `ros:jazzy-ros-base` + `ros-jazzy-robot-localization` + `ros-jazzy-imu-filter-madgwick` (apt) |
 | `config/madgwick.yaml`, `config/ekf.yaml` | the packages' parameters |
 | `localization.launch.py` | starts both, plus the bridge |
-| `msqto_bridge.py` | ours: ZeroMQ ↔ ROS 2 topics. Raw IMU in on tcp 5610 → `imu/data_raw`; `imu/data` + `odometry/filtered` out on tcp 5611 |
+| `msqto_bridge.py` | ours: ZeroMQ ↔ ROS 2 topics. Raw IMU in on tcp 5610 → `imu/data_raw`; ToF velocity + SLAM pose in on tcp 5612 → `odom/twist`, `slam/pose`; `imu/data` + `odometry/filtered` + `odometry/map` out on tcp 5611 |
 | `build.sh`, `run.sh` | build the image; start the pipeline (at most 1 core, low priority) |
 
 ## Run (Linux)
@@ -50,5 +56,21 @@ Then check the attitude error:
 ```bash
 python3 tools/plot_attitude.py logs/flight_waypoints_<time>.csv
 ```
+
+### Step B: fly on the map EKF
+
+Five terminals: as above, plus the original SLAM (`sparse_gslam_ros/run_live.sh`, see its README). Restart both containers before each flight. Then fly:
+
+```bash
+/usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude ros2 --position ros2
+```
+
+Then compare the errors of the odometry, the SLAM pose and the EKF against the truth:
+
+```bash
+python3 tools/plot_fused.py logs/flight_waypoints_<time>.csv
+```
+
+Still ours: the guide-4 ToF odometry fed to the original SLAM and the ToF velocity fed to the EKFs. Step C feeds the original SLAM the odom EKF's odometry instead. If the map EKF's output stops arriving for more than 0.5 s, fly.py falls back to the SLAM pose and counts it (`ekf_fallback`).
 
 `--attitude ros2` also works with `--estimator graphslam` and `graphslam-original`. With those, leave `--gyro-bias-dps` at 0: the IMU now has a real bias.

@@ -5,12 +5,23 @@
                            body frame FLU (= ROS base_link), as Gazebo's IMU sensor gives them
        -> imu/data_raw (sensor_msgs/Imu)  -> imu_filter_madgwick -> imu/data
                                           -> robot_localization ekf -> odometry/filtered
+       PULL tcp://*:5612   step B (fly.py --position ros2), '<5d': kind, sim time t, a, b, c
+                           kind 0: body velocity vx, vy (m/s; the ToF estimate)
+                                   -> odom/twist (TwistWithCovarianceStamped, base_link) -> both EKFs
+                           kind 1: pose x, y, yaw (m, rad; the ORIGINAL sparse-gslam's corrected
+                                   pose for the frame taken at t)
+                                   -> slam/pose (PoseWithCovarianceStamped, map) -> map EKF only
   out  PUB  tcp://*:5611   '<9d': t of the latest IMU sample, roll, pitch (imu/data), yaw, yaw
-                           rate, x, y, vx, vy (odometry/filtered); angles in rad, ROS conventions
-                           (+roll right side down, +pitch nose down, +yaw counter-clockwise)
+                           rate, x, y, vx, vy (odometry/filtered: the odom EKF); angles in rad, ROS
+                           conventions (+roll right side down, +pitch nose down, +yaw counter-clockwise)
+                           '<6d': t, x, y, yaw, vx, vy (odometry/map: the map EKF; vx, vy body frame)
 
 Messages are stamped with this node's clock when they arrive (the IMU latency over
-localhost is well under a millisecond); fly.py keeps its own (simulation) time.
+localhost is well under a millisecond); fly.py keeps its own (simulation) time. A SLAM pose
+describes an older frame (SLAM lags a few frames): it is stamped that much in the past,
+by the simulation-time difference to the latest IMU sample, and the map EKF (smooth_lagged_data)
+fuses it at that time. The first SLAM pose also resets the map EKF there (set_pose), so the
+map frame starts where the drone does.
 """
 import math
 import struct
@@ -18,6 +29,8 @@ import struct
 import rclpy
 import zmq
 from nav_msgs.msg import Odometry
+from geometry_msgs.msg import PoseWithCovarianceStamped, TwistWithCovarianceStamped
+from rclpy.duration import Duration
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
 
@@ -37,18 +50,76 @@ class Bridge(Node):
         self.pub_imu = self.create_publisher(Imu, 'imu/data_raw', 50)
         self.create_subscription(Imu, 'imu/data', self.on_orientation, 50)
         self.create_subscription(Odometry, 'odometry/filtered', self.on_odometry, 50)
+        self.create_subscription(Odometry, 'odometry/map', self.on_map, 50)
+        self.pub_twist = self.create_publisher(TwistWithCovarianceStamped, 'odom/twist', 50)
+        self.pub_pose = self.create_publisher(PoseWithCovarianceStamped, 'slam/pose', 20)
+        self.pub_set = self.create_publisher(PoseWithCovarianceStamped, 'set_pose_map', 5)
+        self.declare_parameter('twist_stddev', 0.10)       # m/s, the ToF velocity
+        self.declare_parameter('pose_xy_stddev', 0.05)     # m, the SLAM pose
+        self.declare_parameter('pose_yaw_stddev', 0.03)    # rad (1.7 deg)
         ctx = zmq.Context.instance()
         self.pull = ctx.socket(zmq.PULL)
         self.pull.bind('tcp://*:5610')
+        self.pull_b = ctx.socket(zmq.PULL)
+        self.pull_b.bind('tcp://*:5612')
+        self.poses = 0
         self.out = ctx.socket(zmq.PUB)
         self.out.bind('tcp://*:5611')
         self.t_sim = None
         self.roll_pitch = None
         self.count = 0
         self.create_timer(0.002, self.poll)
-        self.get_logger().info('msqto_bridge: IMU in on tcp 5610, attitude/odometry out on tcp 5611')
+        self.get_logger().info('msqto_bridge: IMU in on tcp 5610, velocity + SLAM pose in on tcp 5612, '
+                               'attitude/odometry out on tcp 5611')
 
     def poll(self):
+        self.poll_imu()
+        self.poll_step_b()
+
+    def stamp(self, t):
+        """This node's clock, moved back by how much older sim time t is than the latest IMU sample."""
+        now = self.get_clock().now()
+        lag = 0.0 if self.t_sim is None else max(0.0, self.t_sim - t)
+        return (now - Duration(nanoseconds=int(lag * 1e9))).to_msg()
+
+    def poll_step_b(self):
+        while True:
+            try:
+                data = self.pull_b.recv(zmq.NOBLOCK)
+            except zmq.Again:
+                return
+            if len(data) != 40:
+                continue
+            kind, t, a, b, c = struct.unpack('<5d', data)
+            if kind == 0:
+                m = TwistWithCovarianceStamped()
+                m.header.stamp = self.stamp(t)
+                m.header.frame_id = 'base_link'
+                m.twist.twist.linear.x, m.twist.twist.linear.y = a, b
+                sd = self.get_parameter('twist_stddev').value
+                m.twist.covariance[0] = m.twist.covariance[7] = sd ** 2
+                self.pub_twist.publish(m)
+            elif kind == 1:
+                m = PoseWithCovarianceStamped()
+                m.header.stamp = self.stamp(t)
+                m.header.frame_id = 'map'
+                m.pose.pose.position.x, m.pose.pose.position.y = a, b
+                m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(c / 2), math.cos(c / 2)
+                sxy = self.get_parameter('pose_xy_stddev').value
+                syaw = self.get_parameter('pose_yaw_stddev').value
+                m.pose.covariance[0] = m.pose.covariance[7] = sxy ** 2
+                m.pose.covariance[35] = syaw ** 2
+                if self.poses == 0:
+                    self.pub_set.publish(m)
+                    self.get_logger().info(f'map EKF starts at the first SLAM pose ({a:.2f}, {b:.2f}, '
+                                           f'{math.degrees(c):.1f} deg)')
+                else:
+                    self.pub_pose.publish(m)
+                self.poses += 1
+                if self.poses % 200 == 0:
+                    self.get_logger().info(f'{self.poses} SLAM poses fused')
+
+    def poll_imu(self):
         while True:
             try:
                 data = self.pull.recv(zmq.NOBLOCK)
@@ -84,6 +155,15 @@ class Bridge(Node):
         self.out.send(struct.pack('<9d', self.t_sim, *self.roll_pitch, yaw, tw.angular.z,
                                   msg.pose.pose.position.x, msg.pose.pose.position.y,
                                   tw.linear.x, tw.linear.y), zmq.NOBLOCK)
+
+
+    def on_map(self, msg):
+        if self.t_sim is None:
+            return
+        _, _, yaw = euler(msg.pose.pose.orientation)
+        tw = msg.twist.twist
+        self.out.send(struct.pack('<6d', self.t_sim, msg.pose.pose.position.x, msg.pose.pose.position.y,
+                                  yaw, tw.linear.x, tw.linear.y), zmq.NOBLOCK)
 
 
 def main():
