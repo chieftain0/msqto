@@ -4,7 +4,10 @@
 # on localhost:5611. Leave it running in its own terminal (Ctrl-C stops it); restart it
 # before each flight so the filters start fresh. Low priority, at most 1 core: Gazebo and
 # Betaflight SITL must keep real time.
+# The parameters (config/) are mounted from the repo, so tuning them needs no rebuild.
 set -euo pipefail
-exec docker run --rm -it --network host --cpus "${ROS2_CPUS:-1}" msqto/ros2-localization:jazzy bash -c "
+here="$(cd "$(dirname "$0")" && pwd)"
+exec docker run --rm -it --network host --cpus "${ROS2_CPUS:-1}" -v "$here/config":/opt/msqto/config:ro \
+    msqto/ros2-localization:jazzy bash -c "
     source /opt/ros/jazzy/setup.bash
     exec nice -n 10 ros2 launch /opt/msqto/localization.launch.py"
