@@ -11,7 +11,8 @@
 //                                    float64 t, x, y, yaw (odometry, rad), then scan_size x float32
 //                                    ranges (the ring of config/slam.yaml; >= range_max = no return)
 //   poses out   PUB   tcp://*:5601   float64 t, x, y, yaw: the original's corrected pose for the
-//                                    frame of time t (what it publishes on /corrected_pose)
+//                                    frame of time t: /corrected_pose with the loop-closure
+//                                    correction applied, as in its log_runner output (below)
 //
 // Loop closing runs in its own thread, as in log_runner's realtime mode. Parameters: the
 // same ~slam and ~line_extractor rosparams as log_runner (live.launch loads config/*.yaml).
@@ -19,6 +20,9 @@
 #include <sensor_msgs/LaserScan.h>
 #include <tf/transform_datatypes.h>
 #include <zmq.h>
+
+#include <boost/thread/locks.hpp>
+#include <boost/thread/shared_mutex.hpp>
 
 #include <atomic>
 #include <cmath>
@@ -124,7 +128,22 @@ int main(int argc, char** argv) {
                 const auto& p = drone.cor_pose_msg.pose;
                 tf::Quaternion q;
                 tf::quaternionMsgToTF(p.orientation, q);
-                double out[4] = {t, p.position.x, p.position.y, tf::getYaw(q)};
+                g2o::SE2 cor(p.position.x, p.position.y, tf::getYaw(q));
+                // /corrected_pose comes from the landmark graph only: an accepted loop closure
+                // optimises the POSE graph and merely re-anchors the landmark graph, so its
+                // correction never reaches /corrected_pose. The original applies it where it
+                // writes its trajectory (log_runner, write_result_odom: the pose-graph estimate
+                // of the last optimised keyframe, then the landmark graph's motion since; the
+                // same transform is trans_pre in SubmapLoopCloser::match). Do the same here.
+                {
+                    boost::shared_lock<boost::shared_mutex> lm_lock(drone.lm_graph.mu);
+                    boost::shared_lock<boost::shared_mutex> pg_lock(drone.pose_graph.mu);
+                    const int k = drone.loop_closer.last_opt_pose_index;
+                    if (k >= 1 && k <= (int)drone.lm_graph.poses.size() && k <= (int)drone.pose_graph.poses.size())
+                        cor = drone.pose_graph.poses[k - 1].pose.estimate() *
+                              drone.lm_graph.poses[k - 1].pose.estimate().inverse() * cor;
+                }
+                double out[4] = {t, cor[0], cor[1], cor[2]};
                 zmq_send(poses_out, out, sizeof(out), ZMQ_DONTWAIT);
             }
         }
