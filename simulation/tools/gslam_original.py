@@ -151,12 +151,11 @@ def read_result(d, stem, rows):
     n = int(first[1])
     ox, oy, oth = (float(first[2 + n + 3 + i]) for i in range(3))
     # log_runner starts its trajectory at (0, 0, 0) on the first frame: put it back at the
-    # first odometry pose. Its time column is the time step from the previous frame (one line
-    # per step, frame i -> i+1); summed from the first frame's time it gives each pose's time.
-    out, t = [], t_frames[0]
+    # first odometry pose. Its time column is the frame's own time stamp (write_result_odom
+    # names it dt, but each odometry entry stores the frame's time).
+    out = []
     c, s = math.cos(oth), math.sin(oth)
-    for x, y, th, dt in poses:
-        t += dt
+    for x, y, th, t in poses:
         out.append((t, ox + c * x - s * y, oy + s * x + c * y, math.degrees(oth + th)))
     return out
 
