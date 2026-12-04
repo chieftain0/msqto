@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Build the original sparse-gslam (ROS 1 Noetic) image. Run from anywhere; 30-60 min the
-# first time, seconds afterwards (Docker caches each step).
+# Build the graph SLAM image (ROS 1 Noetic). Run from anywhere; 30-60 min the first time,
+# seconds afterwards (Docker caches each step).
+#   bash sparse_gslam_ros/build.sh                  the original sparse-gslam -> msqto/sparse-gslam:c772618
+#   SLAM=somaslam bash sparse_gslam_ros/build.sh    SoMaSLAM                  -> msqto/somaslam:0d609e7
+# (The two share every step up to the SLAM code itself, so the second build is quick.)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+source "$here/slam_image.sh"
 jobs="${JOBS:-$(nproc)}"
-docker build --build-arg JOBS="$jobs" -t msqto/sparse-gslam:c772618 "$here"
+docker build --build-arg JOBS="$jobs" --build-arg SLAM_REPO="$SLAM_REPO" \
+    --build-arg SLAM_COMMIT="$SLAM_COMMIT" -t "$SLAM_IMAGE" "$here"
 echo
-echo "Built msqto/sparse-gslam:c772618. Check it with:"
-echo "  docker run --rm msqto/sparse-gslam:c772618 bash -lc 'ls /opt/sparse-gslam/devel/lib/sparse_gslam'"
+echo "Built $SLAM_IMAGE. Check it with:"
+echo "  docker run --rm $SLAM_IMAGE bash -lc 'ls /opt/sparse-gslam/devel/lib/sparse_gslam'"

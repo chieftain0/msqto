@@ -108,6 +108,20 @@ Then plot as usual with `tools/plot_slam.py`.
 - **Restart terminal 3 before every flight**, because its graph starts empty.
 - If it isn't running, the flight carries on using odometry only, and prints a warning after 10 s.
 
+## 6. SoMaSLAM: the original + soft Manhattan-world constraints
+
+[SoMaSLAM](https://github.com/ugrm/somaslam) (Han, Hu, Yang, Kim, Kim, *IEEE RA-L* 2025, MIT licence) is the original sparse-gslam code base with one addition: soft constraints between line landmarks that are nearly parallel or perpendicular. That's the straight-walls (Manhattan) prior our Python port had, done inside the graph. It was evaluated on a Crazyflie with sparse ToF range sensors. Same dependencies, same classes, same `log_runner`, so this folder builds it the same way, unchanged, as a second image (`msqto/somaslam:0d609e7`), and our live adapter compiles against it as is.
+
+`SLAM=somaslam` in front of any of the scripts selects it. Its parameters are `config/somaslam.yaml`: `slam.yaml` plus the seven landmark-landmark parameters SoMaSLAM requires, starting from its own small-scale config. Results go to `logs/somaslam/<stem>/`, so the original's results in `logs/gslam/` are kept.
+
+```bash
+SLAM=somaslam bash sparse_gslam_ros/build.sh          # once; reuses the original's cached layers
+SLAM=somaslam bash sparse_gslam_ros/run_offline.sh logs/flight_waypoints_20261204_230023.csv
+bash sparse_gslam_ros/run_offline.sh logs/flight_waypoints_20261204_230023.csv    # the original, same flight
+SLAM=somaslam python3 tools/gslam_sweep.py           # round 3: its Manhattan parameters on the 4 Dec flights
+SLAM=somaslam bash sparse_gslam_ros/run_live.sh       # live, instead of run_live.sh
+```
+
 ## How our data gets in
 
 The original reads, for each step: a time, an odometry pose (x, y, yaw), and a ring of range readings (a sparse "laser scan"). Our 4 sensors × 4 zone columns fit a 32-beam ring exactly: 11.25° spacing, with the 16 beams between sensors left empty.

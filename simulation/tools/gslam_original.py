@@ -24,6 +24,7 @@ import argparse
 import bisect
 import csv
 import math
+import os
 import random
 import sys
 from pathlib import Path
@@ -38,9 +39,13 @@ EMPTY = 99.0                # m, "no return" (beyond range_max, dropped by the o
 FRAME_HZ = 7.5              # frames per second, as fed to our SLAM
 
 
+SLAM = os.environ.get('SLAM', 'original')     # SLAM=somaslam: SoMaSLAM's results instead
+NAME = {'original': 'ORIGINAL sparse-gslam', 'somaslam': 'SoMaSLAM'}.get(SLAM, SLAM)
+
+
 def out_dir(csv_path):
     stem = Path(csv_path).stem
-    return SIM / 'logs' / 'gslam' / stem, stem
+    return SIM / 'logs' / ('somaslam' if SLAM == 'somaslam' else 'gslam') / stem, stem
 
 
 def read_rows(csv_path):
@@ -235,8 +240,8 @@ def score(args):
     lines.append(('flown on (estimator used in flight)', ts, e))
     print(f'{"flown on (estimator in flight)":30s} {rmse(e):8.1f} {100 * max(e):8.1f}')
     e = [v for _, v in e_orig]
-    lines.append(('ORIGINAL sparse-gslam (offline)', [t for t, _ in e_orig], e))
-    print(f'{"ORIGINAL sparse-gslam (C++)":30s} {rmse(e):8.1f} {100 * max(e):8.1f}')
+    lines.append((f'{NAME} (offline)', [t for t, _ in e_orig], e))
+    print(f'{NAME + " (C++)":30s} {rmse(e):8.1f} {100 * max(e):8.1f}')
     try:
         import matplotlib
         matplotlib.use('Agg')
@@ -248,7 +253,7 @@ def score(args):
     a1.plot(*zip(*truth), 'k-', lw=1.2, label='truth (Gazebo)')
     if odom:
         a1.plot(*zip(*odom), '-', color='tab:red', lw=0.8, label='odometry')
-    a1.plot([x for _, x, _ in o], [y for _, _, y in o], '--', color='tab:green', lw=1, label='original sparse-gslam')
+    a1.plot([x for _, x, _ in o], [y for _, _, y in o], '--', color='tab:green', lw=1, label=NAME)
     a1.set_aspect('equal')
     a1.set_title('Top view')
     a1.legend(fontsize=8)
@@ -260,7 +265,7 @@ def score(args):
     a2.set_title('Position error')
     a2.grid(alpha=0.3)
     a2.legend(fontsize=8)
-    fig.suptitle(f'{stem}: original sparse-gslam (C++, offline) vs our Python port')
+    fig.suptitle(f'{stem}: {NAME} (C++, offline) vs what was flown')
     fig.tight_layout()
     out = d / f'{stem}_compare.png'
     fig.savefig(out, dpi=110)

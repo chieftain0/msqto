@@ -10,22 +10,24 @@
 # --world is only needed for flights without <log>_frames.csv (flown before 4 Dec 2026).
 # Environment: SLAM_CONFIG=<file under simulation/> to use other parameters (tools/gslam_sweep.py),
 #              SKIP_PREPARE=1 to reuse an existing logs/gslam/<stem>/<stem>.log,
-#              NO_SCORE=1 to skip step 3.
+#              NO_SCORE=1 to skip step 3,
+#              SLAM=somaslam to run SoMaSLAM instead (results in logs/somaslam/<stem>/).
 set -euo pipefail
 sim="$(cd "$(dirname "$0")/.." && pwd)"
+source "$sim/sparse_gslam_ros/slam_image.sh"     # SLAM=somaslam: SoMaSLAM instead of the original
 cd "$sim"
 log="$1"; shift
 stem="$(basename "$log" .csv)"
-dir="logs/gslam/$stem"
-config="/sim/${SLAM_CONFIG:-sparse_gslam_ros/config/slam.yaml}"
+dir="logs/$SLAM_OUT/$stem"
+config="/sim/${SLAM_CONFIG:-$SLAM_DEFAULT_CONFIG}"
 
 if [ "${SKIP_PREPARE:-0}" != 1 ] || [ ! -f "$dir/$stem.log" ]; then
     python3 tools/gslam_original.py prepare "$log" "$@"
 fi
 
-echo "Running the original sparse-gslam (log_runner) in Docker..."
+echo "Running ${SLAM:-original} sparse-gslam (log_runner, $SLAM_IMAGE) in Docker..."
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_HOME=/tmp/.ros \
-    -v "$sim":/sim msqto/sparse-gslam:c772618 bash -c "
+    -v "$sim":/sim $SLAM_IMAGE bash -c "
     source /opt/ros/noetic/setup.bash && source /opt/sparse-gslam/devel/setup.bash
     mkdir -p /tmp/.ros/log
     out=/sim/$dir/log_runner.out

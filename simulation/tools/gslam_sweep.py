@@ -5,6 +5,7 @@ several recorded flights at once, offline (Linux, Docker image built):
   python3 tools/gslam_sweep.py                       # the flights and variants below
   python3 tools/gslam_sweep.py --only base std_w3  # some variants only
   python3 tools/gslam_sweep.py --round 1             # an earlier round
+  SLAM=somaslam python3 tools/gslam_sweep.py         # round 3: SoMaSLAM's Manhattan parameters
 
 Each variant = the base config with a few values changed. For every variant and flight it
 runs sparse_gslam_ros/run_offline.sh (the original's log_runner, unchanged) and reads the
@@ -20,6 +21,11 @@ from pathlib import Path
 SIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SIM / 'tools'))
 import gslam_original  # noqa: E402
+
+# SLAM=somaslam: sweep SoMaSLAM instead of the original (its image, config and results folder)
+BASE_CONFIG = ('sparse_gslam_ros/config/somaslam.yaml' if gslam_original.SLAM == 'somaslam'
+               else 'sparse_gslam_ros/config/slam.yaml')
+OUT = gslam_original.out_dir('x.csv')[0].parent
 
 # Gazebo flights: (log, world). Two with 0.1 deg/s gyro drift, one without.
 FLIGHTS = [
@@ -62,19 +68,42 @@ ROUND2 = {
     'mc600': {'multicloud_size': 600},
 }
 
-ROUNDS = {1: ROUND1, 2: ROUND2}
-VARIANTS = ROUND2
+# Round 3: SoMaSLAM (SLAM=somaslam) on the 4 Dec flights (real IMU through ROS 2, 5 % scale and
+# 0.1 / 0.3 deg/s yaw drift in the odometry). Its landmark-landmark (Manhattan) parameters,
+# starting from config/somaslam.yaml. Run 'base' with SLAM unset too, for the original.
+FLIGHTS_DEC4 = [
+    ('logs/flight_waypoints_20261204_230023.csv', 'worlds/rooms.sdf'),   # rooms, 0.1 deg/s
+    ('logs/flight_waypoints_20261204_225253.csv', 'worlds/rooms.sdf'),   # rooms, 0.1 deg/s
+    ('logs/flight_waypoints_20261204_224525.csv', 'worlds/rooms.sdf'),   # rooms, 0.3 deg/s
+]
+ROUND3 = {
+    'base': {},
+    'past3': {'max_past_landmark_ID': 3},
+    'past10': {'max_past_landmark_ID': 10},
+    'dist1': {'max_past_landmark_dist': 1.0},
+    'len0.3': {'landmark_min_length_threshold': 0.3},
+    'len1.0': {'landmark_min_length_threshold': 1.0},
+    'pl5': {'min_pl_edge_count': 5},
+    'info10': {'parallel_ll_info_matrix': 10.0, 'orthogonal_ll_info_matrix': 10.0},
+    'info0.1': {'parallel_ll_info_matrix': 0.1, 'orthogonal_ll_info_matrix': 0.1},
+    'intel_lab': {'max_past_landmark_ID': 3, 'max_past_landmark_dist': 1.0, 'min_pl_edge_count': 5,
+                  'landmark_min_length_threshold': 3.0},   # SoMaSLAM's intel-lab/slam-4 values
+}
+
+ROUNDS = {1: ROUND1, 2: ROUND2, 3: ROUND3}
+ROUND_FLIGHTS = {3: FLIGHTS_DEC4}
+VARIANTS = ROUND3
 
 
 def write_config(name, changes):
-    base = (SIM / 'sparse_gslam_ros/config/slam.yaml').read_text().splitlines()
+    base = (SIM / BASE_CONFIG).read_text().splitlines()
     out = []
     for line in base:
         key = line.split(':', 1)[0].strip()
         if key in changes and not line.lstrip().startswith('#'):
             line = f'{key}: {changes[key]}    # sweep: {name}'
         out.append(line)
-    rel = Path('logs/gslam/sweep') / f'{name}.yaml'
+    rel = OUT.relative_to(SIM) / 'sweep' / f'{name}.yaml'
     (SIM / rel).parent.mkdir(parents=True, exist_ok=True)
     (SIM / rel).write_text('\n'.join(out) + '\n')
     return rel
@@ -87,7 +116,7 @@ def main():
     args = ap.parse_args()
     variants = ROUNDS[args.round]
     names = args.only or list(variants)
-    flights = [(log, world) for log, world in FLIGHTS if (SIM / log).exists()]
+    flights = [(log, world) for log, world in ROUND_FLIGHTS.get(args.round, FLIGHTS) if (SIM / log).exists()]
     if not flights:
         sys.exit('none of the sweep flights are in logs/')
     head = f'{"variant":24s}' + ''.join(f' {Path(log).stem[-15:]:>24s}' for log, _ in flights) + f' {"mean RMSE":>10s}'
@@ -111,8 +140,8 @@ def main():
         line = f'{name:24s}' + ''.join(f' {c}' for c in cells) + f' {mean:10.1f}'
         lines.append(line)
         print(line, flush=True)
-    (SIM / 'logs/gslam/sweep.txt').write_text('\n'.join(lines) + '\n')
-    print('\nTable: logs/gslam/sweep.txt. Variants are in tools/gslam_sweep.py; their configs in logs/gslam/sweep/.')
+    (OUT / 'sweep.txt').write_text('\n'.join(lines) + '\n')
+    print(f'\nTable: {OUT.relative_to(SIM)}/sweep.txt. Variants are in tools/gslam_sweep.py; their configs in {OUT.relative_to(SIM)}/sweep/.')
 
 
 if __name__ == '__main__':
