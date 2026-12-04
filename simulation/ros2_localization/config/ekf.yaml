@@ -6,7 +6,8 @@
 # Two EKF instances, the package's documented setup for odometry + a global position source:
 #   ekf_filter_node (odom EKF): IMU + ToF velocity               -> odometry/filtered, tf odom -> base_link
 #   ekf_map_node    (map EKF):  IMU yaw rate + ToF velocity
-#                               + the ORIGINAL sparse-gslam pose  -> odometry/map,      tf map -> odom
+#                               + the ORIGINAL sparse-gslam pose
+#                               (+ heading from straight walls)   -> odometry/map,      tf map -> odom
 # Step A uses the odom EKF's attitude only. Step B (fly.py --position ros2) flies on the map EKF.
 
 ekf_filter_node:
@@ -60,3 +61,11 @@ ekf_map_node:
     pose0: slam/pose
     pose0_config: [true,  true,  false, false, false, true,  false, false, false, false, false, false, false, false, false]
     pose0_queue_size: 10
+
+    # heading from straight walls (fly.py --wall-heading; msqto_sim/wall_heading.py): yaw only.
+    # Absent without --wall-heading, which is fine. A reading more than 3 sigma (Mahalanobis)
+    # from the estimate is rejected: walls that are not axis-aligned.
+    pose1: wall/heading
+    pose1_config: [false, false, false, false, false, true,  false, false, false, false, false, false, false, false, false]
+    pose1_queue_size: 10
+    pose1_rejection_threshold: 3.0

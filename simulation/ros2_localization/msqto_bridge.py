@@ -11,6 +11,10 @@
                            kind 1: pose x, y, yaw (m, rad; the ORIGINAL sparse-gslam's corrected
                                    pose for the frame taken at t)
                                    -> slam/pose (PoseWithCovarianceStamped, map) -> map EKF only
+                           kind 2: heading a (rad) from straight walls, frame at t
+                                   (msqto_sim/wall_heading.py; fly.py --wall-heading)
+                                   -> wall/heading (PoseWithCovarianceStamped, map, yaw only)
+                                   -> map EKF only
   out  PUB  tcp://*:5611   '<9d': t of the latest IMU sample, roll, pitch (imu/data), yaw, yaw
                            rate, x, y, vx, vy (odometry/filtered: the odom EKF); angles in rad, ROS
                            conventions (+roll right side down, +pitch nose down, +yaw counter-clockwise)
@@ -62,6 +66,9 @@ class Bridge(Node):
         self.create_subscription(Odometry, 'odometry/map', self.on_map, 50)
         self.pub_twist = self.create_publisher(TwistWithCovarianceStamped, 'odom/twist', 50)
         self.pub_pose = self.create_publisher(PoseWithCovarianceStamped, 'slam/pose', 20)
+        self.pub_wall = self.create_publisher(PoseWithCovarianceStamped, 'wall/heading', 20)
+        self.declare_parameter('wall_yaw_stddev', 0.035)   # rad (2 deg): measured 1.1-1.4 deg RMS
+        self.walls = 0
         self.pub_set = self.create_publisher(PoseWithCovarianceStamped, 'set_pose_map', 5)
         self.declare_parameter('twist_stddev', 0.10)       # m/s, the ToF velocity
         self.declare_parameter('pose_xy_stddev', 0.05)     # m, the SLAM pose
@@ -128,7 +135,16 @@ class Bridge(Node):
                     self.pub_pose.publish(m)
                 self.poses += 1
                 if self.poses % 200 == 0:
-                    self.get_logger().info(f'{self.poses} SLAM poses fused')
+                    self.get_logger().info(f'{self.poses} SLAM poses fused, {self.walls} wall headings')
+            elif kind == 2 and self.poses > 0:   # only once the map EKF has been set to the start
+                m = PoseWithCovarianceStamped()
+                m.header.stamp = self.stamp(t)
+                m.header.frame_id = 'map'
+                m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(a / 2), math.cos(a / 2)
+                m.pose.covariance[0] = m.pose.covariance[7] = 1e6      # x, y: not measured (not fused)
+                m.pose.covariance[35] = self.get_parameter('wall_yaw_stddev').value ** 2
+                self.pub_wall.publish(m)
+                self.walls += 1
 
     def poll_imu(self):
         while True:

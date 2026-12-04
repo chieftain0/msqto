@@ -14,7 +14,7 @@ class FakeSlam:
     LOG_COLUMNS = ['odom_x']
 
     def __init__(self):
-        self.answers, self.frames_tried = [], 0
+        self.answers, self.frames_tried, self.frame_log = [], 0, []
         self.st = {'t': 10.0, 'pos': (1.0, 2.0, 0.5), 'vel': (0.0, 0.3, 0.0), 'yaw': 90.0,
                    'roll': 0.0, 'pitch': 0.0}
 
@@ -61,6 +61,17 @@ class TestRos2Fused(unittest.TestCase):
         ros2.fused = (9.0, 3.0, 4.0, 0.0, 0.0, 0.0)               # 1 s old: stale
         st, _ = src.get()
         assert st['pos'] == (1.0, 2.0, 0.5) and src.fallbacks == 1
+
+    def test_wall_heading_sent_near_ekf_yaw(self):
+        slam, ros2 = FakeSlam(), FakeRos2()
+        src = Ros2FusedSource(slam, ros2, wall_heading=True)
+        ros2.fused = (9.95, 3.0, 4.0, 0.05, 0.0, 0.0)            # EKF yaw ~2.9 deg
+        slam.frame_log.append((9.9, (0, 0, 0), [(0.8, -0.3), (0.8, -0.1), (0.8, 0.1), (0.8, 0.3)]))
+        src.get()
+        walls_sent = [m for m in ros2.sent if m[0] == 2]
+        self.assertEqual(len(walls_sent), 1)
+        self.assertAlmostEqual(walls_sent[0][2], 0.0, places=6)  # wall along body y -> heading 0
+        self.assertEqual(len(src.log_values()), len(src.LOG_COLUMNS))
 
 
 if __name__ == '__main__':

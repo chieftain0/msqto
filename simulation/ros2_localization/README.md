@@ -73,6 +73,12 @@ Then compare the errors of the odometry, the SLAM pose and the EKF against the t
 python3 tools/plot_fused.py logs/flight_waypoints_<time>.csv
 ```
 
+**Heading from straight walls** (`--wall-heading`): each SLAM frame's straight walls give a heading measurement, modulo 90°, assuming walls along x and y (`msqto_sim/wall_heading.py`). It goes to the map EKF as a yaw-only input (`pose1` in `config/ekf.yaml`, 2° standard deviation, readings beyond 3σ rejected). Replayed on the 4 Dec flights it was within 1.1–1.4° RMS of the true heading, against 5.7–18° for the heading flown on. The original sparse-gslam stays unchanged: this is the straight-walls prior our Python port had, as a measurement for the standard EKF rather than inside the SLAM. (SoMaSLAM's Manhattan constraints only relate walls to each other, so they can't stop heading drift: `sparse_gslam_ros/README.md`.)
+
+```bash
+/usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude ros2 --position ros2 --wall-heading --odom-scale 0.05 --gyro-bias-dps 0.1
+```
+
 Still ours: the guide-4 ToF odometry fed to the original SLAM and the ToF velocity fed to the EKFs. Step C feeds the original SLAM the odom EKF's odometry instead. If the map EKF's output stops arriving for more than 0.5 s, fly.py falls back to the SLAM pose and counts it (`ekf_fallback`).
 
 `--attitude ros2` also works with `--estimator graphslam` and `graphslam-original`. With those, leave `--gyro-bias-dps` at 0: the IMU now has a real bias.

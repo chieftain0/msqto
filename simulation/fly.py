@@ -119,6 +119,9 @@ def main():
                     help='with --estimator graphslam-original --attitude ros2: fly on the original '
                          "sparse-gslam's corrected pose (default), or on robot_localization's map EKF, "
                          'which fuses that pose with the IMU and the ToF velocity (step B)')
+    ap.add_argument('--wall-heading', action='store_true',
+                    help='with --position ros2: also give the map EKF a heading from straight walls '
+                         '(walls along x / y; msqto_sim/wall_heading.py)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
@@ -142,6 +145,8 @@ def main():
                      f'reliably. Raise it with --z-offset {0.3 - lowest:.2f}')
     if args.position == 'ros2' and (args.estimator != 'graphslam-original' or args.attitude != 'ros2'):
         ap.error('--position ros2 needs --estimator graphslam-original --attitude ros2')
+    if args.wall_heading and args.position != 'ros2':
+        ap.error('--wall-heading needs --position ros2')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
     if args.estimator in ('tof', 'graphslam', 'graphslam-original'):
         if args.tof is False:
@@ -188,9 +193,9 @@ def main():
                   f'test odometry errors: scale {src_cfg.odom_scale:+.0%}, gyro bias {src_cfg.gyro_bias_dps} deg/s')
             if args.position == 'ros2':
                 from msqto_sim.ros2_fused import Ros2FusedSource
-                source = Ros2FusedSource(source, imu)
-                print('[info] ... fused by robot_localization (map EKF: IMU + ToF velocity + SLAM pose); '
-                      'flying on the map EKF')
+                source = Ros2FusedSource(source, imu, wall_heading=args.wall_heading)
+                print('[info] ... fused by robot_localization (map EKF: IMU + ToF velocity + SLAM pose'
+                      + (' + wall heading' if args.wall_heading else '') + '); flying on the map EKF')
     fl = Flight(gains, cfg, tof_array, source)
 
     status = 'COMPLETE'

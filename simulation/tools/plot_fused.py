@@ -48,6 +48,11 @@ def main():
         print(f"original sparse-gslam: {rows[-1]['slam_kf']} keyframes, {loops[-1][1]} loop closures"
               + (f" (at {', '.join(f'{x:.0f}' for x in firsts)} s)" if firsts else '')
               + f", pose graph optimised up to keyframe {rows[-1]['slam_opt']}")
+    yerr = [(float(r['yaw_deg']) - float(r['true_yaw']) + 180) % 360 - 180 for r in rows]
+    print(f'heading flown on: error RMS {math.sqrt(sum(e * e for e in yerr) / len(yerr)):.2f} deg, '
+          f'max {max(map(abs, yerr)):.2f} deg, at the end {yerr[-1]:+.2f} deg')
+    if rows[-1].get('wall_n') not in (None, '', '0'):
+        print(f"wall headings sent to the map EKF: {rows[-1]['wall_n']}")
     fb = int(rows[-1]['ekf_fallback'])
     print(f'EKF stale (flown on the SLAM pose instead): {fb} control steps')
     ages = sorted(float(r['ekf_age']) for r in rows if r['ekf_age'] not in ('', 'nan'))
