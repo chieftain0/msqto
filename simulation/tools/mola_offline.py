@@ -67,9 +67,13 @@ def score(args):
     frames = g.frames_from_log(d / 'frames.csv')
     rows_all = g.read_rows(args.log)
     off = g.clock_offset([f[0] for f in frames], [f[1][:2] for f in frames], rows_all)
-    ox, oy, oa = frames[0][1]
+    poses = read_tum(tum)
+    # MOLA starts at (0, 0, 0) on the first scan it processed (after --skip-first-n): anchor
+    # its trajectory at that frame's odometry pose
+    t0 = poses[0][0]
+    ox, oy, oa = min(frames, key=lambda f: abs(f[0] - t0))[1]
     c, s = math.cos(oa), math.sin(oa)
-    traj = [(t - off, ox + c * x - s * y, oy + s * x + c * y) for t, x, y, _ in read_tum(tum)]
+    traj = [(t - off, ox + c * x - s * y, oy + s * x + c * y) for t, x, y, _ in poses]
     rows = [r for r in rows_all if r['phase'] not in ('takeoff', 'land')]
     ts = [float(r['t_s']) for r in rows]
     truth = [(float(r['true_x']), float(r['true_y'])) for r in rows]

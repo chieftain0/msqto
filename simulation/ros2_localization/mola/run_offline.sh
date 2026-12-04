@@ -6,7 +6,9 @@
 #
 # Environment:
 #   ACCUMULATE=N   each cloud = the last N frames (default 1 = raw frames; see frames_to_bag.py)
-#   TAG=name       output name (default mola_accN)
+#   SKIP_FIRST=N   MOLA ignores the first N clouds (e.g. 30: on the ground / take-off, where the
+#                  horizontal sensors see only the floor)
+#   TAG=name       output name (default mola_acc<N>_skip<N>)
 #   MOLA_*         passed through to MOLA (e.g. MOLA_MIN_NEARBY_POSES_OCCUPIED=3)
 # Outputs in logs/mola/<stem>/: frames.csv, <tag>_bag/, <tag>.tum, <tag>.out, <tag>_compare.png.
 set -euo pipefail
@@ -15,7 +17,7 @@ cd "$sim"
 log="$1"; shift
 stem="$(basename "$log" .csv)"
 acc="${ACCUMULATE:-1}"
-tag="${TAG:-mola_acc$acc}"
+tag="${TAG:-mola_acc${acc}_skip${SKIP_FIRST:-0}}"
 dir="logs/mola/$stem"
 
 python3 tools/mola_offline.py prepare "$log" "$@"
@@ -35,7 +37,7 @@ docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_HOME=/tmp/.ros \
     mola-lidar-odometry-cli \
         -c \$share/pipelines/lidar2d.yaml \
         --state-estimator-param-file \$share/state-estimator-params/state-estimation-simple.yaml \
-        --input-rosbag2 \$bag --lidar-sensor-label /lidar \
+        --input-rosbag2 \$bag --lidar-sensor-label /lidar --skip-first-n ${SKIP_FIRST:-0} \
         --output-tum-path /sim/$dir/$tag.tum > /sim/$dir/$tag.out 2>&1 \
       || { echo 'MOLA failed; last lines:'; tail -30 /sim/$dir/$tag.out; exit 1; }
     tail -5 /sim/$dir/$tag.out
