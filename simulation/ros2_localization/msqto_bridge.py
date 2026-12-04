@@ -16,6 +16,11 @@
                            conventions (+roll right side down, +pitch nose down, +yaw counter-clockwise)
                            '<6d': t, x, y, yaw, vx, vy (odometry/map: the map EKF; vx, vy body frame)
 
+Gyro calibration: like Betaflight before arming, the first 2 s of IMU samples (drone on the
+ground, still) are averaged and that bias is subtracted from every later sample; nothing is
+published until then. Here the IMU comes from Gazebo directly, not through Betaflight, so
+Betaflight's own calibration never reaches it. Restart the container before each flight.
+
 Messages are stamped with this node's clock when they arrive (the IMU latency over
 localhost is well under a millisecond); fly.py keeps its own (simulation) time. A SLAM pose
 describes an older frame (SLAM lags a few frames): it is stamped that much in the past,
@@ -44,6 +49,10 @@ def euler(q):
     return roll, pitch, yaw
 
 
+CAL_S = 2.0          # s of still gyro samples averaged for the ground calibration
+CAL_STILL = 0.02     # rad/s (1.1 deg/s): faster than this, the drone is not still
+
+
 class Bridge(Node):
     def __init__(self):
         super().__init__('msqto_bridge')
@@ -66,6 +75,8 @@ class Bridge(Node):
         self.out = ctx.socket(zmq.PUB)
         self.out.bind('tcp://*:5611')
         self.t_sim = None
+        self.gyro_bias = None           # rad/s, from calibrate()
+        self.cal = []
         self.roll_pitch = None
         self.count = 0
         self.create_timer(0.002, self.poll)
@@ -128,6 +139,10 @@ class Bridge(Node):
             if len(data) != 56:
                 continue
             t, gx, gy, gz, ax, ay, az = struct.unpack('<7d', data)
+            if self.gyro_bias is None:
+                self.calibrate(t, gx, gy, gz)
+                continue
+            gx, gy, gz = gx - self.gyro_bias[0], gy - self.gyro_bias[1], gz - self.gyro_bias[2]
             m = Imu()
             m.header.stamp = self.get_clock().now().to_msg()
             m.header.frame_id = 'base_link'
@@ -142,6 +157,21 @@ class Bridge(Node):
             self.count += 1
             if self.count % 2000 == 0:
                 self.get_logger().info(f'{self.count} IMU samples (sim t {t:.1f} s)')
+
+    def calibrate(self, t, gx, gy, gz):
+        """Gyro calibration on the ground, as Betaflight does before arming: average the gyro
+        over CAL_S seconds of samples while the drone sits still, and subtract that bias from
+        then on. Any rotation faster than CAL_STILL rad/s restarts the average (not still).
+        Nothing is published until it is done."""
+        if max(abs(gx), abs(gy), abs(gz)) > CAL_STILL:
+            self.cal = []
+            return
+        self.cal.append((t, gx, gy, gz))
+        if self.cal[-1][0] - self.cal[0][0] >= CAL_S:
+            n = len(self.cal)
+            self.gyro_bias = tuple(sum(c[i] for c in self.cal) / n for i in (1, 2, 3))
+            self.get_logger().info('gyro calibrated on the ground (%d samples): bias %s deg/s' % (
+                n, ', '.join(f'{math.degrees(b):+.3f}' for b in self.gyro_bias)))
 
     def on_orientation(self, msg):
         roll, pitch, _ = euler(msg.orientation)

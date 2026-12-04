@@ -21,6 +21,8 @@ Two instances of the same `robot_localization` EKF, the package's documented set
 
 **The IMU:** a standard Gazebo IMU sensor on the drone (`models/msqto/model.sdf`, topic `/msqto/imu`, 200 Hz) with typical MEMS noise and a random gyro bias of about 0.1°/s per run. Every world loads `gz-sim-imu-system`. On the real drone the raw IMU will have to come from the flight controller instead. Note that Betaflight's `MSP_RAW_IMU` reports gyro rates in whole °/s, too coarse for this, so that needs a different route.
 
+**Gyro calibration:** the bridge averages the first 2 s of gyro samples while the drone sits on the ground and subtracts that bias from then on, as Betaflight does before arming. Here the IMU comes from Gazebo directly, so Betaflight's own calibration never reaches it. Without this, a typical bias of 0.09°/s turned the yaw 14° over one flight and the drone hit the bookshelf (Gazebo `20261204_204252`). Restart `run.sh` before each flight; it prints the bias it found.
+
 There's **no magnetometer**, so yaw comes from integrating the gyro and drifts with its bias. That's expected; correcting it is SLAM's job (`map → odom`).
 
 | File | |
