@@ -153,10 +153,11 @@ def read_result(d, stem, rows):
     # log_runner starts its trajectory at (0, 0, 0) on the first frame: put it back at the
     # first odometry pose. Its time column is the frame's own time stamp (write_result_odom
     # names it dt, but each odometry entry stores the frame's time).
+    off = clock_offset(t_frames, [(float(v[2 + n + 3]), float(v[2 + n + 4])) for v in frames], rows)
     out = []
     c, s = math.cos(oth), math.sin(oth)
     for x, y, th, t in poses:
-        out.append((t, ox + c * x - s * y, oy + s * x + c * y, math.degrees(oth + th)))
+        out.append((t - off, ox + c * x - s * y, oy + s * x + c * y, math.degrees(oth + th)))
     return out
 
 
@@ -168,6 +169,29 @@ def interp(ts, vals, t):
         return vals[-1]
     a = (t - ts[i - 1]) / (ts[i] - ts[i - 1])
     return tuple(p + a * (q - p) for p, q in zip(vals[i - 1], vals[i]))
+
+
+def clock_offset(frame_ts, frame_xy, rows):
+    """Seconds to SUBTRACT from frame times to get the flight CSV's t_s. Frames logged in
+    flight (<log>_frames.csv) carry the simulator's clock, the CSV the flight's (in Gazebo
+    they differ by however long Gazebo ran before take-off); ray-cast frames already use t_s
+    (offset 0). Found by matching the odometry track that both files contain."""
+    rows = [r for r in rows if r.get('odom_x') not in (None, '', 'nan')]
+    if not rows:
+        return 0.0
+    ts = [float(r['t_s']) for r in rows]
+    od = [(float(r['odom_x']), float(r['odom_y'])) for r in rows]
+    moved = lambda xy: math.hypot(*xy) > 0.3  # noqa: E731
+    try:
+        g = next(t for t, p in zip(frame_ts, frame_xy) if moved(p)) - next(t for t, p in zip(ts, od) if moved(p))
+    except StopIteration:
+        return 0.0
+    sample = list(zip(frame_ts, frame_xy))[::5]
+
+    def cost(off):
+        return sum(math.dist(p, interp(ts, od, t - off)) for t, p in sample) / len(sample)
+    best = min((g + k * 0.01 for k in range(-150, 151)), key=cost)
+    return best
 
 
 def original_error(csv_path):

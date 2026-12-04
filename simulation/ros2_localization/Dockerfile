@@ -12,6 +12,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-jazzy-robot-localization ros-jazzy-imu-filter-madgwick python3-zmq \
     && rm -rf /var/lib/apt/lists/*
 
+# Step B candidate: MOLA LiDAR odometry (ICP: mp2p_icp), and rosbag2 (mcap) to replay our
+# recorded ToF frames into it offline (mola/). From apt, unchanged.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ros-jazzy-mola-lidar-odometry ros-jazzy-rosbag2-py ros-jazzy-rosbag2-storage-mcap \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY msqto_bridge.py localization.launch.py /opt/msqto/
 COPY config /opt/msqto/config
 RUN echo 'source /opt/ros/jazzy/setup.bash' >> /root/.bashrc
