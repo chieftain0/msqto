@@ -72,6 +72,42 @@ This does three things:
 
 **Our parameters for the original** are in `config/slam.yaml`. Their meaning is documented in the original's `datasets/slam_config_example.yaml`. Note that the original has no right-angle (Manhattan) prior; that was our addition.
 
+## 5. Fly on the original, live (Gazebo)
+
+The original only ships an offline runner. `msqto_live/live_runner.cpp` is our adapter: an extra package in the same catkin workspace, built into the image. It makes **the same calls as the original's `log_runner`, in the same order**, on the unchanged library. The only differences are where the frames come from and where the corrected pose goes:
+
+| Direction | Address | Contents |
+|---|---|---|
+| frames in | `tcp://localhost:5600` (ZeroMQ PULL) | time, odometry x / y / yaw, 24 ranges |
+| poses out | `tcp://localhost:5601` (ZeroMQ PUB) | time, the original's corrected x / y / yaw for that frame |
+
+On the flight side, `fly.py --estimator graphslam-original` (`msqto_sim/slam_original.py`) works like `--estimator graphslam`, except that the correction comes from the original instead of our Python port.
+
+**Once:** rebuild the image (only the new adapter layer is built, so it takes a minute), and install ZeroMQ for Python on the host:
+
+```bash
+cd ~/msqto/simulation && bash sparse_gslam_ros/build.sh
+```
+```bash
+sudo apt install -y python3-zmq
+```
+
+**Each flight** uses four terminals:
+1. `bash scripts/start_betaflight.sh`
+2. `bash scripts/start_gazebo.sh rooms`
+3. Start the original, live, and leave it running:
+   ```bash
+   bash sparse_gslam_ros/run_live.sh
+   ```
+4. Fly:
+   ```bash
+   /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original
+   ```
+
+Then plot as usual with `tools/plot_slam.py`.
+- **Restart terminal 3 before every flight**, because its graph starts empty.
+- If it isn't running, the flight carries on using odometry only, and prints a warning after 10 s.
+
 ## How our data gets in
 
 The original reads, for each step: a time, an odometry pose (x, y, yaw), and a ring of range readings (a sparse "laser scan"). Our 4 sensors × 4 zone columns fit a 32-beam ring exactly: 11.25° spacing, with the 16 beams between sensors left empty.

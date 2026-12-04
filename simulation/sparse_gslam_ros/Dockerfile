@@ -79,6 +79,17 @@ RUN git clone https://github.com/shiftlab-nanodrone/sparse-gslam.git \
     && catkin_make -DCMAKE_BUILD_TYPE=Release -j${JOBS} \
     && test -x devel/lib/sparse_gslam/log_runner
 
+# ---------------------------------------------------------------- 5. our live adapter (not upstream)
+# One extra package in the same workspace (msqto_live/: live_runner.cpp makes log_runner's
+# calls on the unchanged library, frames in / poses out over ZeroMQ). Last, so changing it
+# only rebuilds this step.
+RUN apt-get update && apt-get install -y --no-install-recommends libzmq3-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY msqto_live /opt/sparse-gslam/src/msqto_live
+RUN cd /opt/sparse-gslam && . /opt/ros/noetic/setup.sh \
+    && catkin_make -DCMAKE_BUILD_TYPE=Release -j${JOBS} \
+    && test -x devel/lib/msqto_live/live_runner
+
 RUN echo 'source /opt/ros/noetic/setup.bash' >> /root/.bashrc \
     && echo 'source /opt/sparse-gslam/devel/setup.bash' >> /root/.bashrc
 WORKDIR /opt/sparse-gslam
