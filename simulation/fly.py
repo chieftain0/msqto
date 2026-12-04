@@ -110,6 +110,10 @@ def main():
                        help='where position/velocity come from: Gazebo ground truth; estimated from the '
                             'ToF sensors + attitude only (needs a world with walls in range, e.g. corridor); '
                             'or that estimate corrected by graph SLAM (guide 8; e.g. the loop world)')
+    ap.add_argument('--attitude', choices=['truth', 'ros2'], default='truth',
+                    help='with --estimator tof / graphslam / graphslam-original: roll, pitch, yaw from '
+                         "Gazebo's perfect attitude (default), or from the drone's noisy IMU through "
+                         'ROS 2 imu_filter_madgwick + robot_localization (start ros2_localization/run.sh)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
@@ -152,8 +156,13 @@ def main():
     elif args.estimator in ('tof', 'graphslam', 'graphslam-original'):
         from msqto_sim.tof_estimate import ToFEstimator
         est_cfg = ToFEstimatorConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(ToFEstimatorConfig)})
-        source = ToFEstimator(tof_array, cfg=est_cfg)
-        print('[info] position and velocity from the ToF sensors + attitude only (no ground truth)')
+        imu = None
+        if args.attitude == 'ros2':
+            from msqto_sim.ros2_attitude import Ros2Attitude
+            imu = Ros2Attitude()
+        source = ToFEstimator(tof_array, imu=imu, cfg=est_cfg)
+        print('[info] position and velocity from the ToF sensors + attitude only (no ground truth)'
+              + ('; attitude from the IMU via ROS 2' if imu else "; attitude: Gazebo's (perfect)"))
         if args.estimator == 'graphslam':
             from msqto_sim.slam_estimate import GraphSlamSource
             src_cfg = GraphSlamSourceConfig(**{f.name: getattr(args, f.name)

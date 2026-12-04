@@ -103,8 +103,12 @@ class Model(unittest.TestCase):
         self.assertEqual(first.get('filename'), 'MsqtoBetaflightBridge')
         self.assertEqual(first.findtext('enable_actuation'), 'true')
 
+    def test_imu_sensor(self):
+        imu = [s for s in self.model.findall('link/sensor') if s.get('type') == 'imu']
+        self.assertEqual([s.findtext('topic') for s in imu], ['/msqto/imu'])
+
     def test_tof_sensors(self):
-        sensors = self.model.findall('link/sensor')
+        sensors = [s for s in self.model.findall('link/sensor') if s.get('type') != 'imu']
         self.assertEqual(sorted(s.findtext('topic') for s in sensors),
                          sorted(f'/msqto/tof/{n}' for n in ('front', 'back', 'left', 'right', 'up', 'down')))
         for s in sensors:

@@ -212,6 +212,8 @@ class ToFEstimator:
         from .bf_link import GroundTruth
         self.tof = tof
         self.imu = imu or GroundTruth()
+        self.imu_cols = list(getattr(self.imu, 'LOG_COLUMNS', []))     # e.g. ros2_attitude.Ros2Attitude
+        self.LOG_COLUMNS = ToFEstimator.LOG_COLUMNS + self.imu_cols
         self.cfg = cfg or ToFEstimatorConfig()
         self.lock = threading.Lock()
         self.f = None                   # [AxisFilter x, y, z] once initialised
@@ -235,9 +237,10 @@ class ToFEstimator:
         return self.imu.get()[0]
 
     def log_values(self):
+        imu = list(self.imu.log_values()) if self.imu_cols else []
         if self.f is None:
-            return ['nan'] * len(self.LOG_COLUMNS)
-        return [f'{a.std:.4f}' for a in self.f] + [str(self.used), str(self.rejected), str(self.scan_used)]
+            return ['nan'] * len(ToFEstimator.LOG_COLUMNS) + imu
+        return [f'{a.std:.4f}' for a in self.f] + [str(self.used), str(self.rejected), str(self.scan_used)] + imu
 
     def walls(self):
         return [(p.name, 'xyz'[p.axis], round(p.coord, 3)) for p in self.planes]

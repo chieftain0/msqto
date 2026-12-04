@@ -18,6 +18,8 @@
     <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
     <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
     <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <!-- the drone's raw IMU (models/msqto/model.sdf, sensor "imu") -->
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
     <!-- The ToF sensors only produce data when the Sensors system is loaded. It needs
          rendering (GPU or software OpenGL) and costs CPU, so it is off here.
          Uncomment to read ToF in the empty lab:

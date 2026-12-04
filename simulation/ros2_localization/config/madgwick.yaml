@@ -1,0 +1,13 @@
+# imu_filter_madgwick (https://github.com/CCNYRoboticsLab/imu_tools), parameters only.
+# No magnetometer on the drone: yaw is integrated from the gyro (it drifts with gyro bias;
+# graph SLAM corrects it, map -> odom). Roll and pitch are held level by the accelerometer.
+imu_filter:
+  ros__parameters:
+    use_mag: false
+    world_frame: "enu"          # ROS convention (REP-103): x forward, y left, z up
+    fixed_frame: "odom"
+    publish_tf: false
+    gain: 0.1                   # accelerometer correction weight (package default 0.1)
+    zeta: 0.0                   # gyro drift estimation: needs a magnetometer to be useful
+    remove_gravity_vector: false
+    orientation_stddev: 0.0
