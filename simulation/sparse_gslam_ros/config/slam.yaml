@@ -30,7 +30,7 @@ landmark_assoc_thresh: 0.5
 
 # scan-to-map matching (Cartographer branch and bound)
 last_traj_length: 3.0          # m (original 5; our rooms are small)
-loop_closure_min_score: 0.7
+loop_closure_min_score: 0.6    # tuned (gslam_sweep round 1: 0.7 -> mean RMSE 9.8, 0.6 -> 9.2 cm)
 angular_search_window: 0.35    # rad (~20 deg)
 linear_search_window: 1.0      # m
 branch_and_bound_depth: 5
