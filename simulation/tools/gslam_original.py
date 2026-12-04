@@ -170,6 +170,20 @@ def interp(ts, vals, t):
     return tuple(p + a * (q - p) for p, q in zip(vals[i - 1], vals[i]))
 
 
+def original_error(csv_path):
+    """(RMSE, max) in cm of the original's last result for this flight, and the number of
+    accepted loop closures in its console output (for tools/gslam_sweep.py)."""
+    d, stem = out_dir(csv_path)
+    rows = [r for r in read_rows(csv_path) if r['phase'] not in ('takeoff', 'land')]
+    ts = [float(r['t_s']) for r in rows]
+    truth = [(float(r['true_x']), float(r['true_y'])) for r in rows]
+    e = [math.dist((x, y), interp(ts, truth, t)) for t, x, y, _ in read_result(d, stem, rows)
+         if ts[0] <= t <= ts[-1]]
+    out = (d / 'log_runner.out').read_text(errors='replace') if (d / 'log_runner.out').exists() else ''
+    loops = out.count('match score:') - out.count('removing edge')
+    return 100 * math.sqrt(sum(v * v for v in e) / len(e)), 100 * max(e), loops
+
+
 def score(args):
     d, stem = out_dir(args.log)
     rows = [r for r in read_rows(args.log) if r['phase'] not in ('takeoff', 'land')]
