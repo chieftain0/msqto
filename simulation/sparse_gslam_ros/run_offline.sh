@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Run the ORIGINAL sparse-gslam (C++, in Docker) on one of our flights and score it:
+#
+#   bash sparse_gslam_ros/run_offline.sh logs/flight_waypoints_<time>.csv [--world worlds/rooms.sdf]
+#
+# 1. tools/gslam_original.py prepare: flight -> logs/gslam/<stem>/<stem>.log (Carmen format)
+# 2. the original's log_runner, unchanged, in the container (offline.launch, config/*.yaml)
+#    -> logs/gslam/<stem>/<stem>.result
+# 3. tools/gslam_original.py score: error vs Gazebo truth, plot <stem>_compare.png
+# --world is only needed for flights without <log>_frames.csv (flown before 4 Dec 2026).
+set -euo pipefail
+sim="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$sim"
+log="$1"; shift
+stem="$(basename "$log" .csv)"
+dir="logs/gslam/$stem"
+
+python3 tools/gslam_original.py prepare "$log" "$@"
+
+echo "Running the original sparse-gslam (log_runner) in Docker..."
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_HOME=/tmp/.ros \
+    -v "$sim":/sim msqto/sparse-gslam:c772618 bash -c "
+    source /opt/ros/noetic/setup.bash && source /opt/sparse-gslam/devel/setup.bash
+    out=/sim/$dir/log_runner.out
+    roslaunch /sim/sparse_gslam_ros/offline.launch dir:=/sim/$dir/ name:=$stem > \$out 2>&1 &
+    pid=\$!
+    # log_runner waits for Ctrl-C after it has written the result: stop it then
+    for i in \$(seq 1 1800); do
+        grep -q 'Log runner finished' \$out && break
+        kill -0 \$pid 2>/dev/null || break
+        sleep 1
+    done
+    kill -INT \$pid 2>/dev/null; wait \$pid 2>/dev/null || true
+    grep -q 'Log runner finished' \$out || { echo 'log_runner did not finish; last lines:'; tail -30 \$out; exit 1; }
+    grep -c 'removing edge' \$out | sed 's/^/false loop closures removed at the end: /' || true
+"
+python3 tools/gslam_original.py score "$log"

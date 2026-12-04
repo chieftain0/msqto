@@ -57,6 +57,7 @@ class GraphSlamSource:
         self.prev_t = None
         self.frames_fed = 0
         self.frames_done = 0
+        self.frame_log = []                 # (t, odometry pose, body-frame points) per frame fed
         self.q = queue.Queue()
         self.worker = None
         self.extra = list(getattr(odom_source, 'LOG_COLUMNS', []))     # the odometry's own columns
@@ -130,6 +131,9 @@ class GraphSlamSource:
         if not zones:
             return
         pts = self.extractor.points(zones, st['roll'], st['pitch'])
+        # every SLAM input, for re-running other SLAM back-ends offline on the same data
+        # (<log>_frames.csv, tools/gslam_original.py)
+        self.frame_log.append((st['t'], self.odom_pose, pts))
         self.frames_fed += 1
         item = (self.odom_pose, pts)
         if SYNC:
@@ -174,4 +178,12 @@ class GraphSlamSource:
                 for q in pts:
                     g = se2.apply(p, q)
                     w.writerow([f'{g[0]:.3f}', f'{g[1]:.3f}'])
-        return stem + '_slam.csv', stem + '_slam_map.csv'
+        with open(stem + '_frames.csv', 'w', newline='') as f:
+            # SLAM input: time, odometry pose, and the frame's points in the drone's body
+            # frame (x forward, y left; "x:y" pairs separated by ";")
+            w = csv.writer(f)
+            w.writerow(['t', 'odom_x', 'odom_y', 'odom_yaw', 'points'])
+            for t, (ox, oy, oyaw), pts in self.frame_log:
+                w.writerow([f'{t:.4f}', f'{ox:.4f}', f'{oy:.4f}', f'{oyaw:.5f}',
+                            ';'.join(f'{x:.4f}:{y:.4f}' for x, y in pts)])
+        return stem + '_slam.csv', stem + '_slam_map.csv', stem + '_frames.csv'

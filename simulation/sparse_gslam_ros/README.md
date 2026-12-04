@@ -55,7 +55,24 @@ cd ~/msqto/simulation && bash sparse_gslam_ros/run.sh "ls /opt/sparse-gslam/deve
 
 This should list `log_runner`.
 
-## How our data gets in (next steps)
+## 4. Run the original on one of our flights (offline)
+
+```bash
+cd ~/msqto/simulation && bash sparse_gslam_ros/run_offline.sh logs/flight_waypoints_<time>.csv --world worlds/rooms.sdf
+```
+
+This does three things:
+1. `tools/gslam_original.py prepare` converts the flight into `logs/gslam/<stem>/<stem>.log`, in the Carmen `FLASER` format that the original's `log_runner` already reads.
+2. Runs the original's `log_runner`, unchanged, in the container (`offline.launch`, `config/*.yaml`). It writes `<stem>.result`: the corrected pose for every frame.
+3. `tools/gslam_original.py score` compares that result with Gazebo's truth, odometry, and the estimator flown on. It plots the **error** against time in `<stem>_compare.png`.
+
+**Where the frames come from**
+- Flights since 4 Dec 2026 with `--estimator graphslam` also write `<log>_frames.csv`: exactly what our SLAM was fed.
+- Older flights don't have that file. For those, `--world` re-creates the ToF frames by ray-casting the world from Gazebo's true pose (with 1 cm noise, like Gazebo's sensor).
+
+**Our parameters for the original** are in `config/slam.yaml`. Their meaning is documented in the original's `datasets/slam_config_example.yaml`. Note that the original has no right-angle (Manhattan) prior; that was our addition.
+
+## How our data gets in
 
 The original reads, for each step: a time, an odometry pose (x, y, yaw), and a ring of range readings (a sparse "laser scan"). Our 4 sensors × 4 zone columns fit a 32-beam ring exactly: 11.25° spacing, with the 16 beams between sensors left empty.
 1. **Offline:** convert our flight CSVs into a log format the original already reads, and run its own `log_runner` on them. No code of ours inside the container.

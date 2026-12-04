@@ -171,7 +171,7 @@ class GazeboSource(unittest.TestCase):
             fl.follow([(w[0], w[1], spec['height_m']) for w in spec['waypoints'][:4]], hold=0.0)
             fl.land()
             fl.close_log()
-            slam_csv, map_csv = src.save(path)
+            slam_csv, map_csv, frames_csv = src.save(path)
             self.assertTrue(Path(slam_csv).exists() and Path(map_csv).exists())
             rows = [r for r in csv.DictReader(open(path)) if r['phase'] not in ('takeoff', 'land')]
         e_slam = [math.hypot(float(r['x']) - float(r['true_x']), float(r['y']) - float(r['true_y'])) for r in rows]
