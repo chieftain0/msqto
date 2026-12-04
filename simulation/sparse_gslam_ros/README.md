@@ -79,7 +79,7 @@ The original only ships an offline runner. `msqto_live/live_runner.cpp` is our a
 | Direction | Address | Contents |
 |---|---|---|
 | frames in | `tcp://localhost:5600` (ZeroMQ PULL) | time, odometry x / y / yaw, 24 ranges |
-| poses out | `tcp://localhost:5601` (ZeroMQ PUB) | time, the original's corrected x / y / yaw for that frame |
+| poses out | `tcp://localhost:5601` (ZeroMQ PUB) | time, the original's corrected x / y / yaw for that frame, then its keyframe count, accepted loop closures and the last keyframe the pose graph was optimised up to (logged as `slam_kf`, `slam_loops`, `slam_opt`; `tools/plot_fused.py` prints them) |
 
 On the flight side, `fly.py --estimator graphslam-original` (`msqto_sim/slam_original.py`) works like `--estimator graphslam`, except that the correction comes from the original instead of our Python port.
 

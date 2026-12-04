@@ -12,7 +12,10 @@
 //                                    ranges (the ring of config/slam.yaml; >= range_max = no return)
 //   poses out   PUB   tcp://*:5601   float64 t, x, y, yaw: the original's corrected pose for the
 //                                    frame of time t: /corrected_pose with the loop-closure
-//                                    correction applied, as in its log_runner output (below)
+//                                    correction applied, as in its log_runner output (below);
+//                                    then float64 keyframes, accepted loop closures, and the
+//                                    index of the last keyframe the pose graph was optimised up
+//                                    to (0 = never): diagnostics, read from the original's state
 //
 // Loop closing runs in its own thread, as in log_runner's realtime mode. Parameters: the
 // same ~slam and ~line_extractor rosparams as log_runner (live.launch loads config/*.yaml).
@@ -135,15 +138,19 @@ int main(int argc, char** argv) {
                 // writes its trajectory (log_runner, write_result_odom: the pose-graph estimate
                 // of the last optimised keyframe, then the landmark graph's motion since; the
                 // same transform is trans_pre in SubmapLoopCloser::match). Do the same here.
+                double keyframes = 0, closures = 0, opt_index = 0;
                 {
                     boost::shared_lock<boost::shared_mutex> lm_lock(drone.lm_graph.mu);
                     boost::shared_lock<boost::shared_mutex> pg_lock(drone.pose_graph.mu);
                     const int k = drone.loop_closer.last_opt_pose_index;
+                    keyframes = drone.lm_graph.poses.size();
+                    closures = drone.pose_graph.closures.size();
+                    opt_index = k;
                     if (k >= 1 && k <= (int)drone.lm_graph.poses.size() && k <= (int)drone.pose_graph.poses.size())
                         cor = drone.pose_graph.poses[k - 1].pose.estimate() *
                               drone.lm_graph.poses[k - 1].pose.estimate().inverse() * cor;
                 }
-                double out[4] = {t, cor[0], cor[1], cor[2]};
+                double out[7] = {t, cor[0], cor[1], cor[2], keyframes, closures, opt_index};
                 zmq_send(poses_out, out, sizeof(out), ZMQ_DONTWAIT);
             }
         }

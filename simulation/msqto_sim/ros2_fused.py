@@ -48,7 +48,7 @@ class Ros2FusedSource:
         self.ros2.send_b(0, t, c * vx + s * vy, -s * vx + c * vy)        # world -> body
         answers = self.slam.answers
         while self.n_sent < len(answers):
-            ta, xa, ya, yawa = answers[self.n_sent]
+            ta, xa, ya, yawa = answers[self.n_sent][:4]
             self.ros2.send_b(1, ta, xa, ya, yawa)
             self.n_sent += 1
         if not answers and self.slam.frames_tried != self.frames_seen:  # start-up anchor

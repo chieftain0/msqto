@@ -42,6 +42,12 @@ def main():
     for name, e, _ in series:
         if e:
             print(f'{name:30s} {rmse(e):8.1f} {100 * max(v for _, v in e):8.1f}')
+    if rows[-1].get('slam_opt') not in (None, ''):
+        loops = [(ti, int(r['slam_loops'])) for ti, r in zip(t, rows)]
+        firsts = [ti for (ti, n), (_, p) in zip(loops[1:], loops) if n > p]
+        print(f"original sparse-gslam: {rows[-1]['slam_kf']} keyframes, {loops[-1][1]} loop closures"
+              + (f" (at {', '.join(f'{x:.0f}' for x in firsts)} s)" if firsts else '')
+              + f", pose graph optimised up to keyframe {rows[-1]['slam_opt']}")
     fb = int(rows[-1]['ekf_fallback'])
     print(f'EKF stale (flown on the SLAM pose instead): {fb} control steps')
     ages = sorted(float(r['ekf_age']) for r in rows if r['ekf_age'] not in ('', 'nan'))

@@ -8,7 +8,9 @@ But instead of our Python SLAM, each frame goes to the original, running in the 
 
     frame  -> tcp://localhost:5600   t, odometry x y yaw, 24 ranges (the ring of
                                      sparse_gslam_ros/config/slam.yaml; 99 = no return)
-    pose   <- tcp://localhost:5601   t, the original's corrected x y yaw for that frame
+    pose   <- tcp://localhost:5601   t, the original's corrected x y yaw for that frame, then
+                                     its keyframes, accepted loop closures and last optimised
+                                     keyframe index (logged: slam_kf, slam_loops, slam_opt)
 
 As before, the controller flies on   corrected pose = T o odometry,  with
 T = original's pose(t) o odometry(t)^-1   updated whenever a corrected pose comes back.
@@ -36,15 +38,17 @@ def ring24(pts):
 
 
 class OriginalGraphSlamSource(GraphSlamSource):
-    LOG_COLUMNS = ['odom_x', 'odom_y', 'odom_yaw', 'slam_kf', 'slam_lines', 'slam_loops', 'slam_lag']
+    LOG_COLUMNS = ['odom_x', 'odom_y', 'odom_yaw', 'slam_kf', 'slam_lines', 'slam_loops', 'slam_lag', 'slam_opt']
 
     def __init__(self, odom_source, tof, cfg=None, host='localhost'):
         super().__init__(odom_source, tof, cfg)
+        self.LOG_COLUMNS = self.extra + OriginalGraphSlamSource.LOG_COLUMNS
         self.host = host
         self.sent = {}               # frame time -> odometry pose it was sent with
         self.answers = []            # (t, x, y, yaw rad) corrected poses received
         self.running = True
         self.frames_tried = 0        # frames we tried to send (frames_fed: actually sent)
+        self.stats = (0, 0, 0)       # the original's keyframes, loop closures, last optimised keyframe
 
     # ---------------------------------------------------------------- source API
     def start(self):
@@ -66,8 +70,9 @@ class OriginalGraphSlamSource(GraphSlamSource):
     def log_values(self):
         vals = list(self.odom.log_values()) if self.extra else []
         p = self.odom_pose or (math.nan, math.nan, math.nan)
-        return vals + [f'{p[0]:.4f}', f'{p[1]:.4f}', f'{math.degrees(p[2]):.2f}', str(len(self.answers)),
-                       '0', '0', str(self.frames_fed - self.frames_done)]
+        kf, loops, opt = self.stats
+        return vals + [f'{p[0]:.4f}', f'{p[1]:.4f}', f'{math.degrees(p[2]):.2f}', str(kf),
+                       '0', str(loops), str(self.frames_fed - self.frames_done), str(opt)]
 
     # ---------------------------------------------------------------- frames out
     def _feed(self, st):
@@ -98,9 +103,13 @@ class OriginalGraphSlamSource(GraphSlamSource):
                 data = self.sub.recv()
             except self._zmq.Again:
                 continue
-            if len(data) != 32:
+            if len(data) == 56:          # with the original's keyframe / loop-closure counts
+                t, x, y, yaw, kf, loops, opt = struct.unpack('<7d', data)
+                self.stats = (int(kf), int(loops), int(opt))
+            elif len(data) == 32:        # adapter built before those were added
+                t, x, y, yaw = struct.unpack('<4d', data)
+            else:
                 continue
-            t, x, y, yaw = struct.unpack('<4d', data)
             with self.lock:
                 odom = self.sent.pop(t, None)
                 for old in [k for k in self.sent if k < t]:     # answered or skipped
@@ -108,7 +117,7 @@ class OriginalGraphSlamSource(GraphSlamSource):
                 if odom is None:
                     continue
                 self.T = se2.compose((x, y, yaw), se2.inverse(odom))
-                self.answers.append((t, x, y, yaw))
+                self.answers.append((t, x, y, yaw, self.stats))
                 self.frames_done = self.frames_fed - len(self.sent)
 
     # ---------------------------------------------------------------- after the flight
@@ -119,9 +128,9 @@ class OriginalGraphSlamSource(GraphSlamSource):
         stem = str(log_path)[:-4]
         with open(stem + '_slam_orig.csv', 'w', newline='') as f:
             w = csv.writer(f)
-            w.writerow(['t', 'x', 'y', 'yaw'])
-            for t, x, y, yaw in self.answers:
-                w.writerow([f'{t:.4f}', f'{x:.4f}', f'{y:.4f}', f'{math.degrees(yaw):.2f}'])
+            w.writerow(['t', 'x', 'y', 'yaw', 'keyframes', 'loops', 'opt_index'])
+            for t, x, y, yaw, (kf, loops, opt) in self.answers:
+                w.writerow([f'{t:.4f}', f'{x:.4f}', f'{y:.4f}', f'{math.degrees(yaw):.2f}', kf, loops, opt])
         with open(stem + '_frames.csv', 'w', newline='') as f:
             w = csv.writer(f)
             w.writerow(['t', 'odom_x', 'odom_y', 'odom_yaw', 'points'])
