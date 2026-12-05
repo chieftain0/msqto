@@ -16,29 +16,19 @@ fly.py (Python, 50 Hz) --RC sticks UDP 9004--> Betaflight SITL --motors UDP 9002
    Betaflight and how they connect, from zero.
 2. [docs/2_running_and_testing.md](docs/2_running_and_testing.md): setup, every
    command, troubleshooting, exercises.
-3. [docs/3_navigation_roadmap.md](docs/3_navigation_roadmap.md): waypoints, ToF
-   sensors, obstacle course, A* planning, and the path to GPS-denied flight.
-4. [docs/4_tof_position_estimation.md](docs/4_tof_position_estimation.md): how the
-   drone finds its position from the six ToF sensors + IMU alone (`--estimator tof`),
-   step by step with worked numbers.
+3. [docs/3_localization_and_slam.md](docs/3_localization_and_slam.md): **how the drone
+   finds its position without GPS**. ToF odometry, the original sparse-gslam (wall lines,
+   landmark graph, submaps, loop closure), robot_localization's EKFs and the heading from
+   straight walls, end to end: which package does what, what is our code, and the results.
+4. [docs/4_tof_position_estimation.md](docs/4_tof_position_estimation.md): the ToF
+   odometry (guide 4) step by step with worked numbers.
 5. [docs/5_tof_localization_literature.md](docs/5_tof_localization_literature.md):
    the published ToF localization methods for micro-drones (MCL, NanoSLAM, plane-based
-   graph SLAM, tinySLAM), compared, and what they mean for msqto.
-6. [docs/6_nanoslam.md](docs/6_nanoslam.md): NanoSLAM ported to msqto
-   (`msqto_sim/nanoslam`), the loop-closure test flight (`tools/slam_sim.py`) and
-   its results.
-7. [docs/7_slam_comparison.md](docs/7_slam_comparison.md): graph SLAM for sparse
-   sensing (`msqto_sim/sparse_gslam`) and its head-to-head comparison with NanoSLAM.
-8. [docs/8_graph_slam_explained.md](docs/8_graph_slam_explained.md): how graph SLAM
-   works, step by step with worked numbers, our implementation, and flying it in
-   Gazebo (`fly.py --estimator graphslam`).
-9. [docs/9_curved_world.md](docs/9_curved_world.md): graph SLAM with cylinders, cones
-   and a curved wall (`worlds/curved.sdf`), x/y/z-vs-time plots, why the ToF
-   odometry fails there, and why the median (not the mean) per zone column.
-10. [docs/10_localization_explained.md](docs/10_localization_explained.md): **start here
-   for localization**. The whole pipeline end to end (ToF odometry → graph SLAM →
-   correction), and for every part what came from the graph SLAM / NanoSLAM GitHub
-   repositories and what we wrote ourselves.
+   graph SLAM, tinySLAM), compared.
+
+Component READMEs: [ros2_localization/](ros2_localization/README.md) (IMU filter + EKFs),
+[sparse_gslam_ros/](sparse_gslam_ros/README.md) (the original graph SLAM in Docker),
+[archive/](archive/README.md) (earlier stages and experiments not adopted).
 
 ## Quick start (Ubuntu machine, after the one-time setup in guide 2)
 
@@ -56,16 +46,18 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
 | Path | Contents |
 |---|---|
 | `fly.py` | mission runner (entry point) |
-| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (position/velocity/attitude cascade), `guidance` (smooth waypoint following), `flight` (missions, safety, logs), `estimate` (noisy position), `tof_estimate` (position from ToF + IMU only), `tof`, `tof_model` (ray-traced ToF), `planner` |
-| `models/` | `params.json` + `build_model.py` → generated `msqto/model.sdf` (drone + ToF sensors) |
-| `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf` (slalom, pillars, tunnel), `corridor.sdf` (1 m × 6 m, for ToF-only flight) |
-| `missions/` | waypoint files (`square.json`, planned `obstacle_course.json`, `helix.csv`) |
+| `msqto_sim/` | `bf_link` (UDP/MSP links), `control` (position/velocity/attitude cascade), `guidance` (smooth waypoint following), `flight` (missions, safety, logs), `planner` (A*), `tof`, `tof_model` (ToF sensors, ray geometry), `estimate` (noisy truth, for controller tests); localization: `tof_estimate` (guide 4 odometry), `scan_odometry` (its optional ICP), `frames`, `se2`, `slam_original` (feeds the original sparse-gslam), `ros2_attitude`, `ros2_fused`, `wall_heading` |
+| `ros2_localization/` | ROS 2 Jazzy container: imu_filter_madgwick, two robot_localization EKFs, `msqto_bridge.py` |
+| `sparse_gslam_ros/` | ROS 1 Noetic container: the original sparse-gslam, unchanged, + `msqto_live` adapter |
+| `models/` | `params.json` + `build_model.py` → generated `msqto/model.sdf` (drone, ToF sensors, IMU) |
+| `worlds/` | `lab.sdf` (empty floor), `obstacle_course.sdf`, `corridor.sdf`, `loop.sdf`, `rooms.sdf` (the localization test world), `curved.sdf` |
+| `missions/` | waypoint files (`square.json`, `rooms.json`, `loop.json`, `corridor.json`, planned `obstacle_course.json`, `helix.csv`, ...) |
 | `bridge/` | `MsqtoBetaflightBridge` Gazebo plugin (C++) |
 | `betaflight/` | reference `eeprom.bin` config, required `scheduler_fix.patch` |
 | `scripts/` | `start_betaflight.sh`, `start_gazebo.sh` |
-| `tools/` | `bf_cli.py`, `ground_test.py`, `plan_path.py`, `plot_flight.py`, `stand_in_sim.py`, `dry_run.py`, `waypoint_error.py`, `plot_mission.py`, `animate_flight.py`, `tof_compare.py`, `plot_estimate.py` |
+| `tools/` | flying: `bf_cli.py`, `ground_test.py`, `plan_path.py`, `dry_run.py`; plots: `plot_flight.py`, `plot_mission.py`, `waypoint_error.py`, `animate_flight.py`, `tof_compare.py`; localization: `plot_fused.py`, `plot_attitude.py`, `plot_estimate.py`, `tof_replay.py`, `gslam_original.py`, `gslam_sweep.py` |
 | `tests/` | offline checks: `python3 -m unittest discover -s tests` |
-| `archive/` | earlier stages (X3 baseline, velocity-control v1, Betaflight bring-up) |
+| `archive/` | earlier stages and experiments not adopted (our SLAM ports, MOLA, SoMaSLAM, X3 baseline, ...) |
 
 ## Status
 
@@ -73,12 +65,13 @@ python3 tools/plot_flight.py logs/flight_check_<time>.csv
   `rise`, `waypoints missions/square.json`, the six ToF sensors, the obstacle-course
   world, the planned course mission and `navigate` (A* + ToF stop), all with Betaflight
   in the loop.
-* **Roadmap M2** (imperfect position): `fly.py ... --noisy` flies on ground truth
-  with added noise, drift and delay; `tools/plot_flight.py LOG --world WORLD` reports the
-  estimate error and the closest approach to obstacles. See guide 3.
-* **Roadmap M3 (validated in Gazebo, 11 Nov 2026):** position from the ToF sensors + IMU
-  only, no ground truth: `fly.py ... --estimator tof` in `worlds/corridor.sdf` flew the
-  corridor mission with 0.6 / 0.1 / 0.4 cm RMS error (x / y / height).
-  `tools/plot_estimate.py LOG` compares the estimate with the truth. See guide 4.
-* Ideal simulation: perfect sensors, ground-truth position, provisional
-  mass/inertia/thrust. It validates software, not the aircraft.
+* **ToF odometry (11 Nov 2026):** position from the ToF sensors + IMU only, no ground
+  truth: `fly.py ... --estimator tof` in `worlds/corridor.sdf` flew the corridor mission
+  with 0.6 / 0.1 / 0.4 cm RMS error (x / y / height). See guide 4.
+* **Full localization pipeline (5 Dec 2026):** ToF odometry + the original sparse-gslam +
+  robot_localization + wall heading, flown on the real (simulated, noisy) IMU through
+  ROS 2, completes the 3-minute rooms mission. With realistic odometry drift injected
+  (5 % scale, 0.1°/s yaw) the error flown on is 22–25 cm RMS against 41 cm for the
+  odometry alone, with 8 loop closures and the heading within 1–3°. See guide 3.
+* Simulated sensors are cleaner than real ones (ideal walls, Gaussian ToF noise),
+  and mass/inertia/thrust are provisional. It validates software, not the aircraft.

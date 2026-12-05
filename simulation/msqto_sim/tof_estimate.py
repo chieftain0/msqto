@@ -1,4 +1,4 @@
-"""ToF-only state estimate (roadmap M3): position and velocity from the six ToF sensors
+"""ToF-only state estimate (guide 4): position and velocity from the six ToF sensors
 and the IMU's attitude. No ground-truth position, no optical flow, no map file.
 
 What the real drone has, and what this uses of it:
@@ -33,7 +33,7 @@ How it works, each time a ToF frame arrives:
     Measurements that disagree with the prediction by more than `gate` sigmas are
     rejected (a person walking past, a ray clipping a doorway). If an axis rejects
     everything for resync_s (2 s), the filter re-synchronises to the measurements.
- 5. Not every surface is a flat wall (docs/9_curved_world.md: pillars, cones, a
+ 5. Not every surface is a flat wall (archive/docs/9_curved_world.md: pillars, cones, a
     curved wall). Three checks keep them out:
       * per frame, a wall's measurement uses only the largest cluster of one sensor's
         zones agreeing to within flat_tol (3 cm) (optionally spanning meas_width);
@@ -53,11 +53,11 @@ base_link above the floor. Put the drone at the corridor's centre at the world o
 (worlds/corridor.sdf does) and this frame is the Gazebo world frame, so the log's
 x/y/z (estimate) and true_x/y/z (Gazebo) compare directly.
 
-Limits (and what M4 adds): walls must be flat and axis-aligned and extend beyond what
+Limits: walls must be flat and axis-aligned and extend beyond what
 the sensors see (planes are infinite here); with no wall in range on an axis, that
 axis drifts on the motion model alone (the std grows; est_std_* in the log); a long
-featureless corridor has no x information except its end walls. M4 replaces the
-learned planes with the known map (tof_model.predict) and a particle filter.
+featureless corridor has no x information except its end walls. Graph SLAM and the
+map EKF on top correct the drift that results (docs/3_localization_and_slam.md).
 """
 import csv
 import math
@@ -87,7 +87,7 @@ class ToFEstimatorConfig:
     learn_margin: float = 0.06  # m per m of range: a hit this close to a known wall is never used to
                                 # learn a NEW wall (covers ~3.5 deg of attitude error)
     rest_z: float = 0.029       # m, base_link height when standing on the floor (model geometry)
-    # Non-flat surfaces (cylinders, cones, curved walls; docs/9_curved_world.md):
+    # Non-flat surfaces (cylinders, cones, curved walls; archive/docs/9_curved_world.md):
     flat_tol: float = 0.03      # m, zones of one sensor on one wall must agree to within this; the
                                 # largest such cluster is used, the rest (a pillar's edge) dropped
     learn_width: float = 0.3    # m, a new wall's agreeing zones must span this wide (or 3 of 4 columns):
@@ -108,7 +108,7 @@ class ToFEstimatorConfig:
     merge_tol: float = 0.08     # m, a new wall this close to a known parallel one extends it instead
     scan_odom: bool = False     # scan-to-scan odometry (msqto_sim/scan_odometry.py): ICP of the
                                 # horizontal ToF points against the last frames; works on any shape.
-                                # Opt-in (--scan-odom True): see docs/9_curved_world.md, section 5
+                                # Opt-in (--scan-odom True): see archive/docs/9_curved_world.md, section 5
     lost_tol: float = 1.0       # m, an axis whose walls have matched nothing for resync_s although its
                                 # sensors see something (the estimate drifted further than plane_tol
                                 # from every wall, so nothing is matched, rejected or learned) is
@@ -237,7 +237,7 @@ class ToFEstimator:
         self.scan = ScanOdometry() if self.cfg.scan_odom else None
         self.scan_used = 0              # axes the last scan match corrected (log)
         if self.scan:
-            from .nanoslam.frames import FrameExtractor
+            from .frames import FrameExtractor
             self.extractor = FrameExtractor(max_range=self.scan.cfg.max_range, min_columns=2)
 
     def start(self):

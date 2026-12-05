@@ -2,8 +2,6 @@
 # Build the graph SLAM image (ROS 1 Noetic). Run from anywhere; 30-60 min the first time,
 # seconds afterwards (Docker caches each step).
 #   bash sparse_gslam_ros/build.sh                  the original sparse-gslam -> msqto/sparse-gslam:c772618
-#   SLAM=somaslam bash sparse_gslam_ros/build.sh    SoMaSLAM                  -> msqto/somaslam:0d609e7
-# (The two share every step up to the SLAM code itself, so the second build is quick.)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 source "$here/slam_image.sh"

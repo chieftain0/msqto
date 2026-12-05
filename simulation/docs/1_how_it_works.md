@@ -4,7 +4,8 @@ This guide explains what every piece of the simulation does and how the pieces t
 to each other. It assumes you know programming, networking and embedded basics, but
 nothing about drones or control theory. Read it once top to bottom. After that,
 [2_running_and_testing.md](2_running_and_testing.md) is the hands-on manual and
-[3_navigation_roadmap.md](3_navigation_roadmap.md) covers waypoints, ToF and planning.
+[3_localization_and_slam.md](3_localization_and_slam.md) explains how the drone finds its
+position without GPS.
 
 ---
 
@@ -178,7 +179,7 @@ throttle = hover + kp_z * height_error + kd_z * vertical_speed_error + integral
 **Feed-forward** is the fourth tool. If you *know* what is about to be needed, add it
 directly instead of waiting for an error. `hover` above is feed-forward: we know about
 1640 µs of throttle is needed just to stay up. The waypoint follower also feeds
-forward the setpoint's planned velocity and acceleration (see guide 3).
+forward the setpoint's planned velocity and acceleration (`msqto_sim/guidance.py`).
 
 ### Cascaded loops
 

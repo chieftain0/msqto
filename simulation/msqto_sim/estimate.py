@@ -1,4 +1,4 @@
-"""State sources that stand in for a real position estimate (roadmap M2).
+"""State sources that stand in for a real position estimate (fly.py --noisy, for controller tests).
 
 Flight reads its state through `.start()` and `.get() -> (state, age)`. GroundTruth
 (bf_link) is perfect; NoisyTruth wraps it and makes it as bad as a real estimator:

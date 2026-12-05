@@ -5,7 +5,6 @@ several recorded flights at once, offline (Linux, Docker image built):
   python3 tools/gslam_sweep.py                       # the flights and variants below
   python3 tools/gslam_sweep.py --only base std_w3  # some variants only
   python3 tools/gslam_sweep.py --round 1             # an earlier round
-  SLAM=somaslam python3 tools/gslam_sweep.py         # round 3: SoMaSLAM's Manhattan parameters
 
 Each variant = the base config with a few values changed. For every variant and flight it
 runs sparse_gslam_ros/run_offline.sh (the original's log_runner, unchanged) and reads the
@@ -22,9 +21,7 @@ SIM = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SIM / 'tools'))
 import gslam_original  # noqa: E402
 
-# SLAM=somaslam: sweep SoMaSLAM instead of the original (its image, config and results folder)
-BASE_CONFIG = ('sparse_gslam_ros/config/somaslam.yaml' if gslam_original.SLAM == 'somaslam'
-               else 'sparse_gslam_ros/config/slam.yaml')
+BASE_CONFIG = 'sparse_gslam_ros/config/slam.yaml'
 OUT = gslam_original.out_dir('x.csv')[0].parent
 
 # Gazebo flights: (log, world). Two with 0.1 deg/s gyro drift, one without.
@@ -68,31 +65,12 @@ ROUND2 = {
     'mc600': {'multicloud_size': 600},
 }
 
-# Round 3: SoMaSLAM (SLAM=somaslam) on the 4 Dec flights (real IMU through ROS 2, 5 % scale and
-# 0.1 / 0.3 deg/s yaw drift in the odometry). Its landmark-landmark (Manhattan) parameters,
-# starting from config/somaslam.yaml. Run 'base' with SLAM unset too, for the original.
-FLIGHTS_DEC4 = [
-    ('logs/flight_waypoints_20261204_230023.csv', 'worlds/rooms.sdf'),   # rooms, 0.1 deg/s
-    ('logs/flight_waypoints_20261204_225253.csv', 'worlds/rooms.sdf'),   # rooms, 0.1 deg/s
-    ('logs/flight_waypoints_20261204_224525.csv', 'worlds/rooms.sdf'),   # rooms, 0.3 deg/s
-]
-ROUND3 = {
-    'base': {},
-    'past3': {'max_past_landmark_ID': 3},
-    'past10': {'max_past_landmark_ID': 10},
-    'dist1': {'max_past_landmark_dist': 1.0},
-    'len0.3': {'landmark_min_length_threshold': 0.3},
-    'len1.0': {'landmark_min_length_threshold': 1.0},
-    'pl5': {'min_pl_edge_count': 5},
-    'info10': {'parallel_ll_info_matrix': 10.0, 'orthogonal_ll_info_matrix': 10.0},
-    'info0.1': {'parallel_ll_info_matrix': 0.1, 'orthogonal_ll_info_matrix': 0.1},
-    'intel_lab': {'max_past_landmark_ID': 3, 'max_past_landmark_dist': 1.0, 'min_pl_edge_count': 5,
-                  'landmark_min_length_threshold': 3.0},   # SoMaSLAM's intel-lab/slam-4 values
-}
+# Round 3 swept SoMaSLAM's Manhattan parameters (4 Dec flights): no variant beat the original
+# (mean 50-52 cm vs 35.8 cm). Its variants: archive/somaslam/README.md.
 
-ROUNDS = {1: ROUND1, 2: ROUND2, 3: ROUND3}
-ROUND_FLIGHTS = {3: FLIGHTS_DEC4}
-VARIANTS = ROUND3
+ROUNDS = {1: ROUND1, 2: ROUND2}
+ROUND_FLIGHTS = {}
+VARIANTS = ROUND2
 
 
 def write_config(name, changes):

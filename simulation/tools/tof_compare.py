@@ -10,7 +10,7 @@ result is compared with what Gazebo's sensor reported. Expect differences of abo
 sensor noise (1 cm) plus timing: ToF updates at 30 Hz, so a reading can be up to
 ~33 ms old (1 cm at 0.3 m/s). A sensor that is consistently off means a wrong
 mounting pose, frame or world geometry. This same prediction is what a map-based
-position estimator (roadmap M4) compares against.
+position estimator would compare against.
 
 Needs a log with ToF data (a world with the Sensors system, e.g. obstacle_course, and
 --tof, the default for navigate).

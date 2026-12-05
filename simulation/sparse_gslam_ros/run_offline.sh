@@ -10,11 +10,10 @@
 # --world is only needed for flights without <log>_frames.csv (flown before 4 Dec 2026).
 # Environment: SLAM_CONFIG=<file under simulation/> to use other parameters (tools/gslam_sweep.py),
 #              SKIP_PREPARE=1 to reuse an existing logs/gslam/<stem>/<stem>.log,
-#              NO_SCORE=1 to skip step 3,
-#              SLAM=somaslam to run SoMaSLAM instead (results in logs/somaslam/<stem>/).
+#              NO_SCORE=1 to skip step 3.
 set -euo pipefail
 sim="$(cd "$(dirname "$0")/.." && pwd)"
-source "$sim/sparse_gslam_ros/slam_image.sh"     # SLAM=somaslam: SoMaSLAM instead of the original
+source "$sim/sparse_gslam_ros/slam_image.sh"     # image, default config, results folder
 cd "$sim"
 log="$1"; shift
 stem="$(basename "$log" .csv)"

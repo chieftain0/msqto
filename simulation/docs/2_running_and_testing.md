@@ -14,12 +14,14 @@ Gazebo Python bindings are installed for the system Python only.
 | `msqto_sim/` | Python library: links, control, flight logic, ToF, planner | yes |
 | `models/params.json`, `models/build_model.py` | drone parameters and the generator | yes, then regenerate |
 | `models/msqto/` | **generated** drone model (model.sdf) | no, regenerate instead |
-| `worlds/` | `lab.sdf` (empty), `obstacle_course.sdf` | yes |
+| `worlds/` | `lab.sdf` (empty), `obstacle_course.sdf`, `corridor.sdf`, `loop.sdf`, `rooms.sdf`, `curved.sdf` | yes |
 | `missions/` | waypoint files (JSON) and planned paths | yes |
 | `bridge/` | C++ Gazebo↔Betaflight plugin | rarely. Rebuild after changes |
 | `betaflight/` | reference `eeprom.bin` config + required firmware patch | via the CLI only |
 | `scripts/` | `start_betaflight.sh`, `start_gazebo.sh` | rarely |
-| `tools/` | CLI client, ground tests, planner, plotting, Gazebo-free physics | yes |
+| `ros2_localization/` | ROS 2 container: imu_filter_madgwick + robot_localization + our bridge (guide 3) | config only |
+| `sparse_gslam_ros/` | ROS 1 container: the original sparse-gslam + our live adapter (guide 3) | config only |
+| `tools/` | CLI client, ground tests, planner, plotting, dry run, localization plots and replays | yes |
 | `tests/` | offline checks: `python3 -m unittest discover -s tests` | yes |
 | `docs/` | these guides | |
 | `archive/` | earlier stages, kept for reference (not maintained) | no |
@@ -186,7 +188,8 @@ height or position then, so use `rc.kill()` quickly.
 /usr/bin/python3 fly.py waypoints missions/square.json --yaw-mode face        # nose along each leg
 /usr/bin/python3 fly.py navigate --goal 5.25 0       # needs: start_gazebo.sh obstacle_course
 /usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # needs: start_gazebo.sh corridor
-/usr/bin/python3 fly.py waypoints missions/loop.json --estimator graphslam --gslam-manhattan-deg 2   # start_gazebo.sh loop (guide 8)
+/usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude ros2 --position ros2 --wall-heading
+                                                     # the full localization pipeline: guide 3.15
 /usr/bin/python3 fly.py --help                       # all options, including every gain
 ```
 
@@ -228,15 +231,15 @@ obstacle course), so `navigate` and `--estimator tof` work too:
 ```bash
 python3 tools/dry_run.py waypoints missions/helix.csv --z-offset 0.3 --smooth
 python3 tools/dry_run.py waypoints missions/corridor.json --estimator tof --world worlds/corridor.sdf
-python3 tools/dry_run.py waypoints missions/loop.json --estimator graphslam --world worlds/loop.sdf --gslam-manhattan-deg 2
 python3 tools/dry_run.py navigate --estimator tof
 ```
 
-**Position from ToF only** (roadmap M3, guide 3): `fly.py ... --estimator tof` flies on
+**Position from ToF only** (guide 4): `fly.py ... --estimator tof` flies on
 an estimate from the ToF sensors and attitude instead of Gazebo's position.
 `python3 tools/plot_estimate.py LOG` prints the estimate − truth error per axis and
 writes `<log>_estimate.png` (estimate vs truth, error with the filter's ±2σ band, walls
-in view).
+in view). The full pipeline (ToF odometry + the original sparse-gslam + robot_localization)
+needs its two containers; see [guide 3](3_localization_and_slam.md), section 3.15.
 
 **Recording a video of Gazebo.** In the Gazebo window, open the plugin menu (⋮, top
 right), search for **Video recorder**, and use its record button; it saves an MP4
@@ -286,9 +289,8 @@ below it as `--hover` in fly.py.
 - New behaviour: add a branch in `fly.py` `main()` using `Flight` methods (`takeoff`,
   `hold`, `go_to`, `follow`, `land`). Or write your own script that builds a `Flight`.
 
-**Test logic without Gazebo** (any Linux PC with Betaflight built):
-`tools/stand_in_sim.py` is a simple Python physics model that speaks the bridge's
-UDP protocol. Run it instead of `start_gazebo.sh`. It has no obstacles and no ToF.
+(`tools/stand_in_sim.py`, a stand-in physics model for Betaflight without Gazebo, is in
+`archive/tools/`.)
 
 ## 2.9 Troubleshooting
 

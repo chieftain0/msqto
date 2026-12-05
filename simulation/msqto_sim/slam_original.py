@@ -1,9 +1,9 @@
 """The ORIGINAL sparse-gslam (C++, unchanged, in Docker) as a live state source for Flight:
 fly.py --estimator graphslam-original.
 
-Same as GraphSlamSource (slam_estimate.py) on our side: guide-4 odometry, 7.5 SLAM frames
-per second, the same ToF points, the same test degradation (--odom-scale, --gyro-bias-dps).
-But instead of our Python SLAM, each frame goes to the original, running in the container
+Odometry = guide 4 (msqto_sim/tof_estimate.py). 7.5 times a second the four horizontal
+sensors' middle zone rows become a few body-frame points (msqto_sim/frames.py), and that
+frame goes, with the odometry pose, to the original running in the container
 (sparse_gslam_ros/run_live.sh, adapter msqto_live/live_runner.cpp), over ZeroMQ:
 
     frame  -> tcp://localhost:5600   t, odometry x y yaw, 24 ranges (the ring of
@@ -16,14 +16,22 @@ As before, the controller flies on   corrected pose = T o odometry,  with
 T = original's pose(t) o odometry(t)^-1   updated whenever a corrected pose comes back.
 The original only answers once its first multiscan is full (15 frames, 2 s): until then T is
 the identity (odometry alone).
+
+For tests the odometry fed to SLAM (and flown on) can be made worse on purpose
+(GraphSlamSourceConfig odom_scale / gyro_bias_dps: fly.py --odom-scale, --gyro-bias-dps),
+e.g. to see what a real gyro's yaw drift would do: Gazebo's attitude is perfect.
+(Until December 2026 our own Python port of sparse-gslam ran here instead, --estimator
+graphslam: archive/python_slam_ports.)
 """
 import csv
 import math
 import struct
 import threading
 
-from .nanoslam import se2
-from .slam_estimate import GraphSlamSource
+from dataclasses import dataclass
+
+from . import se2
+from .frames import FrameExtractor
 
 RING_N, RING_MIN, RING_STEP, EMPTY = 24, -172.5, 15.0, 99.0
 
@@ -37,11 +45,32 @@ def ring24(pts):
     return out
 
 
-class OriginalGraphSlamSource(GraphSlamSource):
+@dataclass
+class GraphSlamSourceConfig:
+    slam_rate_hz: float = 7.5       # frames per second fed to SLAM
+    slam_max_range: float = 1.5     # m, horizontal points further away are not used
+    odom_scale: float = 0.0         # test only: odometry distance error (0.05 = reads 5 % long)
+    gyro_bias_dps: float = 0.0      # test only: yaw drift added to the odometry (deg/s)
+
+
+class OriginalGraphSlamSource:
+    # slam_lines is always 0 (the original does not report it); kept so old logs and tools line up
     LOG_COLUMNS = ['odom_x', 'odom_y', 'odom_yaw', 'slam_kf', 'slam_lines', 'slam_loops', 'slam_lag', 'slam_opt']
 
     def __init__(self, odom_source, tof, cfg=None, host='localhost'):
-        super().__init__(odom_source, tof, cfg)
+        self.odom, self.tof = odom_source, tof
+        self.cfg = cfg or GraphSlamSourceConfig()
+        self.extractor = FrameExtractor(max_range=self.cfg.slam_max_range)
+        self.lock = threading.Lock()
+        self.T = (0.0, 0.0, 0.0)     # odometry frame -> SLAM frame
+        self.last_feed_t = None
+        self.raw_prev = None         # undegraded odometry pose at the previous step
+        self.odom_pose = None        # (degraded) odometry pose, radians
+        self.prev_t = None
+        self.frames_fed = 0          # frames actually sent
+        self.frames_done = 0         # frames the original has answered (or skipped)
+        self.frame_log = []          # (t, odometry pose, body-frame points) per frame: <log>_frames.csv
+        self.extra = list(getattr(odom_source, 'LOG_COLUMNS', []))     # the odometry's own columns
         self.LOG_COLUMNS = self.extra + OriginalGraphSlamSource.LOG_COLUMNS
         self.host = host
         self.sent = {}               # frame time -> odometry pose it was sent with
@@ -67,12 +96,60 @@ class OriginalGraphSlamSource(GraphSlamSource):
         self.worker = threading.Thread(target=self._receive, daemon=True)
         self.worker.start()
 
+    def true_state(self):
+        return self.odom.true_state()
+
     def log_values(self):
         vals = list(self.odom.log_values()) if self.extra else []
         p = self.odom_pose or (math.nan, math.nan, math.nan)
         kf, loops, opt = self.stats
         return vals + [f'{p[0]:.4f}', f'{p[1]:.4f}', f'{math.degrees(p[2]):.2f}', str(kf),
                        '0', str(loops), str(self.frames_fed - self.frames_done), str(opt)]
+
+    def get(self):
+        """Corrected state: position and yaw = T o odometry, velocity rotated by T."""
+        st, age = self.odom.get()
+        if st is None:
+            return None, age
+        self._advance_odometry(st)
+        t = st['t']
+        if self.last_feed_t is None or t - self.last_feed_t >= 1.0 / self.cfg.slam_rate_hz - 1e-6:
+            self.last_feed_t = t
+            self._feed(st)
+        with self.lock:
+            T = self.T
+        x, y, yaw = se2.compose(T, self.odom_pose)
+        c, s = math.cos(T[2]), math.sin(T[2])
+        vx, vy = self._odom_vel(st)
+        out = dict(st)
+        out['pos'] = (x, y, st['pos'][2])
+        out['vel'] = (c * vx - s * vy, s * vx + c * vy, st['vel'][2])
+        out['yaw'] = math.degrees(yaw)
+        return out, age
+
+    # ---------------------------------------------------------------- odometry
+    def _advance_odometry(self, st):
+        """Integrate guide 4's motion step by step, with the test degradation applied."""
+        raw = (st['pos'][0], st['pos'][1], math.radians(st['yaw']))
+        if self.raw_prev is None:
+            self.odom_pose, self.prev_t = raw, st['t']
+        else:
+            d = se2.between(self.raw_prev, raw)
+            dt = max(0.0, st['t'] - self.prev_t)
+            k = 1.0 + self.cfg.odom_scale
+            d = (k * d[0], k * d[1], d[2] + math.radians(self.cfg.gyro_bias_dps) * dt)
+            self.odom_pose = se2.compose(self.odom_pose, d)
+            self.prev_t = st['t']
+        self.raw_prev = raw
+
+    def _odom_vel(self, st):
+        """Odometry-frame velocity (scaled and rotated like the degraded odometry)."""
+        raw_yaw = math.radians(st['yaw'])
+        rot = self.odom_pose[2] - raw_yaw
+        c, s = math.cos(rot), math.sin(rot)
+        k = 1.0 + self.cfg.odom_scale
+        vx, vy = k * st['vel'][0], k * st['vel'][1]
+        return c * vx - s * vy, s * vx + c * vy
 
     # ---------------------------------------------------------------- frames out
     def _feed(self, st):

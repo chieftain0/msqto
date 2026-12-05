@@ -70,11 +70,9 @@ RUN git clone -b release/noetic/libg2o https://github.com/ros-gbp/libg2o-release
     && grep -q "^#define G2O_NO_IMPLICIT_OWNERSHIP_OF_OBJECTS" /usr/local/include/g2o/config.h
 
 # ---------------------------------------------------------------- 4. sparse-gslam itself (README step 4)
-# The repository is itself a catkin workspace. Built unchanged. SLAM_REPO / SLAM_COMMIT select
-# the code (build.sh): the original (default), or SoMaSLAM (Han et al., RA-L 2025,
-# https://github.com/ugrm/somaslam, MIT): the same code base with soft Manhattan-world
-# landmark-landmark constraints added; same dependencies, same classes, same log_runner.
-# Either way it is cloned to /opt/sparse-gslam, so the scripts and the adapter work on both.
+# The repository is itself a catkin workspace. Built unchanged, at a fixed commit (build.sh
+# passes SLAM_REPO / SLAM_COMMIT from slam_image.sh). Cloned to /opt/sparse-gslam. A fork with
+# the same code base builds the same way (SoMaSLAM was tried so: archive/somaslam/README.md).
 ARG SLAM_REPO=https://github.com/shiftlab-nanodrone/sparse-gslam.git
 ARG SLAM_COMMIT=c772618
 WORKDIR /opt

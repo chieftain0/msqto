@@ -9,7 +9,7 @@ does. Uses:
   * checking the Gazebo sensors: measured vs predicted from the true pose
     (tools/tof_compare.py); a large difference means a wrong mounting pose or frame
   * position estimation: tof_estimate.py uses sensor_rays() to turn each zone reading
-    into a 3-D hit point; a map-based filter (roadmap M4) would score guessed poses by
+    into a 3-D hit point; a map-based filter would score guessed poses by
     how well predict() at that pose matches the real readings
   * the dry run (tools/dry_run.py) uses predict() to simulate the sensors
 

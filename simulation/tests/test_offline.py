@@ -430,7 +430,7 @@ class ToFEstimation(unittest.TestCase):
         self.assertGreater(gap, 0.25)      # never strayed towards a side wall
 
     def test_curved_world_scan_odometry(self):
-        # Cylinders, cones and a curved wall (docs/9_curved_world.md). With 0.5 s holds the
+        # Cylinders, cones and a curved wall (archive/docs/9_curved_world.md). With 0.5 s holds the
         # drone spends ~15 s in the curve with no flat wall; the wall estimator alone drifts
         # ~1.5 m there and hits the wall. Scan-to-scan odometry uses the curved surfaces.
         rms, worst, _ = self.fly_corridor(world='curved', laps=7, scan_odom=True)

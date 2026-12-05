@@ -14,10 +14,10 @@ close Betaflight Configurator, then for example:
   /usr/bin/python3 fly.py navigate --goal 5.25 0     # obstacle_course world: plan with A*, fly, use ToF
   /usr/bin/python3 fly.py navigate --noisy --drift-xy 0.05   # M2: fly on a noisy, drifting position
   /usr/bin/python3 fly.py waypoints missions/corridor.json --estimator tof   # M3: corridor world, ToF only
-  /usr/bin/python3 fly.py waypoints missions/loop.json --estimator graphslam # loop world, ToF + graph SLAM
-  /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original  # the original C++
-  /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude ros2 --position ros2
-                                    # sparse-gslam, live (start sparse_gslam_ros/run_live.sh first)
+  /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original  # + the original sparse-gslam
+  /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original \
+      --attitude ros2 --position ros2 --wall-heading     # the full pipeline (docs/3_localization_and_slam.md)
+                                    # start ros2_localization/run.sh and sparse_gslam_ros/run_live.sh first
 
 Every run writes logs/flight_<mission>_<time>.csv; plot it with tools/plot_flight.py.
 Safety: aborts (throttle cut + disarm) on tilt > 30 deg, stale state, unexpected disarm,
@@ -33,8 +33,7 @@ from pathlib import Path
 from msqto_sim.control import Gains
 from msqto_sim.estimate import NoiseConfig, NoisyTruth
 from msqto_sim.flight import Abort, Flight, FlightConfig
-from msqto_sim.slam_estimate import GraphSlamSourceConfig
-from msqto_sim.sparse_gslam import GraphSlamConfig
+from msqto_sim.slam_original import GraphSlamSourceConfig
 from msqto_sim.tof_estimate import ToFEstimatorConfig
 
 HERE = Path(__file__).resolve().parent
@@ -107,12 +106,12 @@ def main():
     state = ap.add_mutually_exclusive_group()
     state.add_argument('--noisy', action='store_true',
                        help='fly on ground truth made imperfect (noise, drift, delay; options below)')
-    state.add_argument('--estimator', choices=['truth', 'tof', 'graphslam', 'graphslam-original'], default='truth',
+    state.add_argument('--estimator', choices=['truth', 'tof', 'graphslam-original'], default='truth',
                        help='where position/velocity come from: Gazebo ground truth; estimated from the '
-                            'ToF sensors + attitude only (needs a world with walls in range, e.g. corridor); '
-                            'or that estimate corrected by graph SLAM (guide 8; e.g. the loop world)')
+                            'ToF sensors + attitude only (guide 4; needs walls in range); or that estimate '
+                            'corrected by the original sparse-gslam (docs/3_localization_and_slam.md)')
     ap.add_argument('--attitude', choices=['truth', 'ros2'], default='truth',
-                    help='with --estimator tof / graphslam / graphslam-original: roll, pitch, yaw from '
+                    help='with --estimator tof / graphslam-original: roll, pitch, yaw from '
                          "Gazebo's perfect attitude (default), or from the drone's noisy IMU through "
                          'ROS 2 imu_filter_madgwick + robot_localization (start ros2_localization/run.sh)')
     ap.add_argument('--position', choices=['slam', 'ros2'], default='slam',
@@ -125,10 +124,10 @@ def main():
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
-    add_dataclass_options(ap.add_argument_group('ToF estimator (with --estimator tof or graphslam)'), ToFEstimatorConfig)
-    add_dataclass_options(ap.add_argument_group('graph SLAM source (with --estimator graphslam)'), GraphSlamSourceConfig)
-    add_dataclass_options(ap.add_argument_group('graph SLAM algorithm (with --estimator graphslam)'),
-                          GraphSlamConfig, prefix='gslam-')
+    add_dataclass_options(ap.add_argument_group('ToF estimator, guide 4 (with --estimator tof or graphslam-original)'),
+                          ToFEstimatorConfig)
+    add_dataclass_options(ap.add_argument_group('graph SLAM source (with --estimator graphslam-original)'),
+                          GraphSlamSourceConfig)
     args = ap.parse_args()
 
     waypoints = None
@@ -148,7 +147,7 @@ def main():
     if args.wall_heading and args.position != 'ros2':
         ap.error('--wall-heading needs --position ros2')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
-    if args.estimator in ('tof', 'graphslam', 'graphslam-original'):
+    if args.estimator in ('tof', 'graphslam-original'):
         if args.tof is False:
             ap.error(f'--estimator {args.estimator} needs the ToF sensors (drop --no-tof)')
         use_tof = True
@@ -165,7 +164,7 @@ def main():
         noise = NoiseConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(NoiseConfig)})
         source = NoisyTruth(noise)
         print(f'[info] noisy position: {noise}')
-    elif args.estimator in ('tof', 'graphslam', 'graphslam-original'):
+    elif args.estimator in ('tof', 'graphslam-original'):
         from msqto_sim.tof_estimate import ToFEstimator
         est_cfg = ToFEstimatorConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(ToFEstimatorConfig)})
         imu = None
@@ -175,16 +174,7 @@ def main():
         source = ToFEstimator(tof_array, imu=imu, cfg=est_cfg)
         print('[info] position and velocity from the ToF sensors + attitude only (no ground truth)'
               + ('; attitude from the IMU via ROS 2' if imu else "; attitude: Gazebo's (perfect)"))
-        if args.estimator == 'graphslam':
-            from msqto_sim.slam_estimate import GraphSlamSource
-            src_cfg = GraphSlamSourceConfig(**{f.name: getattr(args, f.name)
-                                               for f in dataclasses.fields(GraphSlamSourceConfig)})
-            g_cfg = GraphSlamConfig(**{f.name: getattr(args, 'gslam_' + f.name)
-                                       for f in dataclasses.fields(GraphSlamConfig)})
-            source = GraphSlamSource(source, tof_array, src_cfg, g_cfg)
-            print(f'[info] ... corrected by graph SLAM (4 horizontal ToF sensors); test odometry errors: '
-                  f'scale {src_cfg.odom_scale:+.0%}, gyro bias {src_cfg.gyro_bias_dps} deg/s')
-        elif args.estimator == 'graphslam-original':
+        if args.estimator == 'graphslam-original':
             from msqto_sim.slam_original import OriginalGraphSlamSource
             src_cfg = GraphSlamSourceConfig(**{f.name: getattr(args, f.name)
                                                for f in dataclasses.fields(GraphSlamSourceConfig)})

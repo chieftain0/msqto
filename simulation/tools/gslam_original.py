@@ -12,8 +12,8 @@ prepare  writes logs/gslam/<stem>/<stem>.log in the Carmen "FLASER" format, whic
          time, odometry pose (x, y, yaw) and a ring of ranges. Our 4 horizontal sensors x
          4 zone columns sit at -172.5 + 15 k deg, so the ring holds them exactly (see
          sparse_gslam_ros/config/slam.yaml; empty beams are 99 m).
-         The frames come from <log>_frames.csv (written by fly.py --estimator graphslam
-         since 4 Dec 2026: exactly what our own SLAM was fed). Older flights have none; for
+         The frames come from <log>_frames.csv (written by fly.py --estimator
+         graphslam-original: exactly what SLAM was fed live). Older flights have none; for
          those the ToF zones are re-created by ray-casting --world from Gazebo's true pose
          (+1 cm noise, like Gazebo's sensor), 7.5 frames/s, with the flight's odometry.
 score    reads the original's <stem>.result (corrected pose per frame), compares it with
@@ -39,13 +39,13 @@ EMPTY = 99.0                # m, "no return" (beyond range_max, dropped by the o
 FRAME_HZ = 7.5              # frames per second, as fed to our SLAM
 
 
-SLAM = os.environ.get('SLAM', 'original')     # SLAM=somaslam: SoMaSLAM's results instead
-NAME = {'original': 'ORIGINAL sparse-gslam', 'somaslam': 'SoMaSLAM'}.get(SLAM, SLAM)
+SLAM = os.environ.get('SLAM', 'original')     # the only option now (slam_image.sh)
+NAME = 'ORIGINAL sparse-gslam'
 
 
 def out_dir(csv_path):
     stem = Path(csv_path).stem
-    return SIM / 'logs' / ('somaslam' if SLAM == 'somaslam' else 'gslam') / stem, stem
+    return SIM / 'logs' / 'gslam' / stem, stem
 
 
 def read_rows(csv_path):
@@ -70,7 +70,7 @@ def frames_from_log(path):
 def frames_by_raycast(rows, world, seed=1):
     """Re-create the SLAM frames of an older flight: ToF zones ray-cast from the true pose."""
     from msqto_sim import planner, tof_model
-    from msqto_sim.nanoslam.frames import FrameExtractor
+    from msqto_sim.frames import FrameExtractor
     obstacles = [o for o in planner.load_obstacles(world) if not o.name.startswith('ground/')]
     extractor = FrameExtractor(max_range=1.5)       # = GraphSlamSourceConfig.slam_max_range
     rng = random.Random(seed)

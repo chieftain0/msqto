@@ -1,6 +1,6 @@
 # sparse-gslam parameters for the MSQTO drone (format and meaning: the original's
 # datasets/slam_config_example.yaml). Values follow our earlier Python port
-# (msqto_sim/sparse_gslam, guide 7) where it was tuned for our scale; the rest are the
+# (archive/python_slam_ports) where it was tuned for our scale; the rest are the
 # original's defaults.
 
 # odometry noise (the original's crazyflie example)

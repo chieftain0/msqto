@@ -3,7 +3,8 @@
 This guide explains, step by step and with numbers you can check by hand, how the
 drone works out where it is using only its six ToF distance sensors and the attitude
 from its IMU: no GPS, no optical flow, no camera, no position from the simulator.
-The code is `msqto_sim/tof_estimate.py` (roadmap milestone M3, guide 3.7).
+The code is `msqto_sim/tof_estimate.py`. In the full pipeline it is the odometry under
+graph SLAM and the map EKF ([guide 3](3_localization_and_slam.md), section 3.6).
 
 ```bash
 bash scripts/start_gazebo.sh corridor                    # after start_betaflight.sh
@@ -23,7 +24,7 @@ steps · 4.14 code map
 ## 4.1 The problem
 
 The controller (guide 1) needs, 50 times a second, the drone's **position** (x, y,
-height) and **velocity**. Until M3 these came straight from Gazebo ("ground truth").
+height) and **velocity**. Before this estimator they came straight from Gazebo ("ground truth").
 A real drone indoors has nothing like that. Ours has:
 
 | Sensor | Gives | Does not give |
@@ -448,20 +449,19 @@ Change one at a time and compare `plot_estimate.py` results.
 ## 4.13 Limits and next steps
 
 * **Axis-aligned flat walls only.** A round column becomes an approximate flat wall; a
-  wall at 45° is not understood. → M4: use the known map (`tof_model.predict()` already
-  ray-casts it) instead of learned planes, e.g. with a particle filter.
+  wall at 45° is not understood. Graph SLAM (guide 3) corrects the drift this causes.
 * **Coverage.** An axis with no wall facing its sensors coasts. Long featureless
   corridors (x) and open rooms wider than 8 m are the hard cases. → Plan paths that
   keep walls in range; slow down when `est_std` grows.
 * **Yaw comes only from the IMU.** Without a magnetometer Betaflight's yaw drifts
   slowly. Up to ~3° is tolerated (4.10). → The zone grid on a flat wall also shows the
-  wall's angle, which could correct yaw.
+  wall's angle: the wall heading (guide 3.11) now corrects yaw in the map EKF.
 * **The real VL53L5CX** has ±5 % range error (not a constant 1 cm), per-zone "target
   status" flags (use them to drop bad zones), sensitivity to sunlight, and some
   crosstalk between zones. Expect to raise `--sigma-meas`.
 * **On hardware**, the attitude comes from Betaflight (`MSP_ATTITUDE`) instead of the
   Gazebo packet, and the ToF frames over the ESP32 link instead of Gazebo topics. Only
-  the inputs change; the estimator stays the same (roadmap M6).
+  the inputs change; the estimator stays the same.
 
 ---
 

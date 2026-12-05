@@ -1,4 +1,4 @@
-"""Scan-to-scan odometry from the four horizontal ToF sensors (docs/9_curved_world.md).
+"""Scan-to-scan odometry from the four horizontal ToF sensors (archive/docs/9_curved_world.md).
 
 The wall estimator of guide 4 measures position only from flat, axis-aligned walls;
 round or curved surfaces (pillars, cones, a curved wall) give it nothing. This matches

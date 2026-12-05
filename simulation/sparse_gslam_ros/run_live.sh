@@ -12,7 +12,7 @@
 # container gets at most SLAM_CPUS cores (default 2) and runs at low priority (nice 10).
 set -euo pipefail
 sim="$(cd "$(dirname "$0")/.." && pwd)"
-source "$sim/sparse_gslam_ros/slam_image.sh"     # SLAM=somaslam: SoMaSLAM instead of the original
+source "$sim/sparse_gslam_ros/slam_image.sh"     # image, default config, results folder
 exec docker run --rm -it --network host --cpus "${SLAM_CPUS:-2}" \
     --user "$(id -u):$(id -g)" -e HOME=/tmp -e ROS_HOME=/tmp/.ros \
     -v "$sim":/sim $SLAM_IMAGE bash -c "

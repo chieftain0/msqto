@@ -4,9 +4,11 @@ This replaces our own odometry, step by step, with standard ROS 2 packages. They
 
 | Step | What | Status |
 |---|---|---|
-| A | raw IMU → `imu_filter_madgwick` (orientation) → `robot_localization` EKF; replaces Gazebo's perfect attitude | this folder |
-| B | x / y: the ORIGINAL sparse-gslam's pose fused in a second (map) EKF with the IMU and the ToF velocity; fly on it (`--position ros2`) | this folder |
-| C | the EKF's odometry fed to the original graph SLAM (`sparse_gslam_ros/`) | after B |
+| A | raw IMU → `imu_filter_madgwick` (orientation) → `robot_localization` EKF; replaces Gazebo's perfect attitude | done |
+| B | x / y: the ORIGINAL sparse-gslam's pose fused in a second (map) EKF with the IMU and the ToF velocity; fly on it (`--position ros2`), plus a heading from straight walls (`--wall-heading`) | done |
+| C | the EKF's odometry fed to the original graph SLAM (`sparse_gslam_ros/`) | not planned for now: it would still need guide 4's velocity |
+
+How the whole pipeline works, with results: [docs/3_localization_and_slam.md](../docs/3_localization_and_slam.md).
 
 **Frames** (REP-105):
 - `base_link` is the drone.
@@ -15,9 +17,9 @@ This replaces our own odometry, step by step, with standard ROS 2 packages. They
 
 Two instances of the same `robot_localization` EKF, the package's documented setup for odometry plus a global position source (`config/ekf.yaml`):
 - **odom EKF** (`ekf_filter_node`): IMU + ToF velocity → `odometry/filtered`, tf `odom → base_link`. It never jumps; it gives the attitude (step A).
-- **map EKF** (`ekf_map_node`): IMU yaw rate + ToF velocity + the original sparse-gslam's corrected pose (x, y, yaw) → `odometry/map`, tf `map → odom`. The drone flies on it in step B.
+- **map EKF** (`ekf_map_node`): IMU yaw rate + ToF velocity + the original sparse-gslam's corrected pose (x, y, yaw) + the wall heading (yaw) → `odometry/map`, tf `map → odom`. The drone flies on it in step B.
 
-**Why not an ICP package for step B:** MOLA LiDAR odometry (mp2p_icp) was tried offline on recorded ToF frames (`mola/`). With ~66 points within 1.5 m, often a single wall, its ICP is ill-conditioned: 405 cm RMSE, jumps of up to 3 m, then a crash (`inverse_LLt`: matrix not positive-definite). Generic ICP odometry assumes dense scans. Sparse-gslam is built for this sensing, so its pose is the x / y measurement.
+**Why not an ICP package for step B:** MOLA LiDAR odometry (mp2p_icp) was tried offline on recorded ToF frames (now in `archive/mola/`). With ~66 points within 1.5 m, often a single wall, its ICP is ill-conditioned: 405 cm RMSE, jumps of up to 3 m, then a crash (`inverse_LLt`: matrix not positive-definite). Generic ICP odometry assumes dense scans. Sparse-gslam is built for this sensing, so its pose is the x / y measurement.
 
 **The IMU:** a standard Gazebo IMU sensor on the drone (`models/msqto/model.sdf`, topic `/msqto/imu`, 200 Hz) with typical MEMS noise and a random gyro bias of about 0.1°/s per run. Every world loads `gz-sim-imu-system`. On the real drone the raw IMU will have to come from the flight controller instead. Note that Betaflight's `MSP_RAW_IMU` reports gyro rates in whole °/s, too coarse for this, so that needs a different route.
 
@@ -73,7 +75,7 @@ Then compare the errors of the odometry, the SLAM pose and the EKF against the t
 python3 tools/plot_fused.py logs/flight_waypoints_<time>.csv
 ```
 
-**Heading from straight walls** (`--wall-heading`): each SLAM frame's straight walls give a heading measurement, modulo 90°, assuming walls along x and y (`msqto_sim/wall_heading.py`). It goes to the map EKF as a yaw-only input (`pose1` in `config/ekf.yaml`, 2° standard deviation, readings beyond 3σ rejected). Replayed on the 4 Dec flights it was within 1.1–1.4° RMS of the true heading, against 5.7–18° for the heading flown on. The original sparse-gslam stays unchanged: this is the straight-walls prior our Python port had, as a measurement for the standard EKF rather than inside the SLAM. (SoMaSLAM's Manhattan constraints only relate walls to each other, so they can't stop heading drift: `sparse_gslam_ros/README.md`.)
+**Heading from straight walls** (`--wall-heading`): each SLAM frame's straight walls give a heading measurement, modulo 90°, assuming walls along x and y (`msqto_sim/wall_heading.py`). It goes to the map EKF as a yaw-only input (`pose1` in `config/ekf.yaml`, 2° standard deviation, readings beyond 3σ rejected). The SLAM pose's own yaw is given a loose 0.2 rad, so the heading comes mainly from the walls. Replayed on the 4 Dec flights it was within 1.1–1.4° RMS of the true heading, against 5.7–18° for the heading flown on. The original sparse-gslam stays unchanged: this is the straight-walls prior our earlier Python port had, as a measurement for the standard EKF rather than inside the SLAM. (SoMaSLAM's Manhattan constraints only relate walls to each other, so they can't stop heading drift: `archive/README.md`.)
 
 ```bash
 /usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude ros2 --position ros2 --wall-heading --odom-scale 0.05 --gyro-bias-dps 0.1
@@ -81,4 +83,4 @@ python3 tools/plot_fused.py logs/flight_waypoints_<time>.csv
 
 Still ours: the guide-4 ToF odometry fed to the original SLAM and the ToF velocity fed to the EKFs. Step C feeds the original SLAM the odom EKF's odometry instead. If the map EKF's output stops arriving for more than 0.5 s, fly.py falls back to the SLAM pose and counts it (`ekf_fallback`).
 
-`--attitude ros2` also works with `--estimator graphslam` and `graphslam-original`. With those, leave `--gyro-bias-dps` at 0: the IMU now has a real bias.
+With `--attitude ros2` the IMU has a real (calibrated) bias of its own; `--gyro-bias-dps` adds extra yaw drift to the odometry only, as a test.
