@@ -186,4 +186,5 @@ class GraphSlamSource:
             for t, (ox, oy, oyaw), pts in self.frame_log:
                 w.writerow([f'{t:.4f}', f'{ox:.4f}', f'{oy:.4f}', f'{oyaw:.5f}',
                             ';'.join(f'{x:.4f}:{y:.4f}' for x, y in pts)])
-        return stem + '_slam.csv', stem + '_slam_map.csv', stem + '_frames.csv'
+        out = (stem + '_slam.csv', stem + '_slam_map.csv', stem + '_frames.csv')
+        return out + tuple(self.odom.save(log_path)) if hasattr(self.odom, 'save') else out

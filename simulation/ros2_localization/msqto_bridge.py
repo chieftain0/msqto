@@ -72,7 +72,7 @@ class Bridge(Node):
         self.pub_set = self.create_publisher(PoseWithCovarianceStamped, 'set_pose_map', 5)
         self.declare_parameter('twist_stddev', 0.10)       # m/s, the ToF velocity
         self.declare_parameter('pose_xy_stddev', 0.05)     # m, the SLAM pose
-        self.declare_parameter('pose_yaw_stddev', 0.03)    # rad (1.7 deg)
+        self.declare_parameter('pose_yaw_stddev', 0.2)     # rad (11 deg): loose, so the wall heading sets yaw
         ctx = zmq.Context.instance()
         self.pull = ctx.socket(zmq.PULL)
         self.pull.bind('tcp://*:5610')

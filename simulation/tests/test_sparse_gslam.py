@@ -171,8 +171,14 @@ class GazeboSource(unittest.TestCase):
             fl.follow([(w[0], w[1], spec['height_m']) for w in spec['waypoints'][:4]], hold=0.0)
             fl.land()
             fl.close_log()
-            slam_csv, map_csv, frames_csv = src.save(path)
+            slam_csv, map_csv, frames_csv, tof_csv = src.save(path)
             self.assertTrue(Path(slam_csv).exists() and Path(map_csv).exists())
+            # guide-4 re-run offline on the logged zones (tools/tof_replay.py) ends where it did
+            sys.path.insert(0, str(SIM / 'tools'))
+            import tof_replay
+            res, _ = tof_replay.replay(tof_csv)
+            fx, fy = (a.x[0] for a in odom.f[:2])
+            self.assertLess(math.hypot(res[-1][1] - fx, res[-1][2] - fy), 0.05)
             rows = [r for r in csv.DictReader(open(path)) if r['phase'] not in ('takeoff', 'land')]
         e_slam = [math.hypot(float(r['x']) - float(r['true_x']), float(r['y']) - float(r['true_y'])) for r in rows]
         e_odom = [math.hypot(float(r['odom_x']) - float(r['true_x']), float(r['odom_y']) - float(r['true_y']))

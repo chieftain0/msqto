@@ -59,6 +59,7 @@ axis drifts on the motion model alone (the std grows; est_std_* in the log); a l
 featureless corridor has no x information except its end walls. M4 replaces the
 learned planes with the known map (tof_model.predict) and a particle filter.
 """
+import csv
 import math
 import statistics
 import threading
@@ -108,6 +109,11 @@ class ToFEstimatorConfig:
     scan_odom: bool = False     # scan-to-scan odometry (msqto_sim/scan_odometry.py): ICP of the
                                 # horizontal ToF points against the last frames; works on any shape.
                                 # Opt-in (--scan-odom True): see docs/9_curved_world.md, section 5
+    lost_tol: float = 1.0       # m, an axis whose walls have matched nothing for resync_s although its
+                                # sensors see something (the estimate drifted further than plane_tol
+                                # from every wall, so nothing is matched, rejected or learned) is
+                                # lost: its walls then match hits up to this far off (and this far
+                                # beyond the stretch seen) until one is accepted again
     drop_after: int = 0         # (0 = off) a learned wall rejected this many frames in a row while
                                 # another on its axis is accepted is forgotten. Off: it also dropped
                                 # good walls seen far away through gaps
@@ -206,7 +212,7 @@ class Plane:
 class ToFEstimator:
     """State source for Flight (same .start() / .get() / .true_state() as NoisyTruth)."""
 
-    LOG_COLUMNS = ['est_std_x', 'est_std_y', 'est_std_z', 'est_walls', 'est_rejected', 'est_scan']
+    LOG_COLUMNS = ['est_std_x', 'est_std_y', 'est_std_z', 'est_walls', 'est_rejected', 'est_scan', 'est_lost']
 
     def __init__(self, tof, imu=None, cfg=None):
         from .bf_link import GroundTruth
@@ -224,6 +230,10 @@ class ToFEstimator:
         self.used = 0                   # walls used in the last update
         self.rejected = 0               # measurements rejected in the last update
         self.dropped = 0                # learned walls forgotten as not flat (total)
+        self.lost = [False, False]      # x / y: no wall matched for resync_s (lost_tol)
+        self.unmatched_since = [None, None]
+        self.lost_count = 0             # times an axis was declared lost (total)
+        self.zone_log = []              # (t, roll, pitch, yaw, true x, true y, {sensor: zones}) per get(): save()
         self.scan = ScanOdometry() if self.cfg.scan_odom else None
         self.scan_used = 0              # axes the last scan match corrected (log)
         if self.scan:
@@ -240,7 +250,20 @@ class ToFEstimator:
         imu = list(self.imu.log_values()) if self.imu_cols else []
         if self.f is None:
             return ['nan'] * len(ToFEstimator.LOG_COLUMNS) + imu
-        return [f'{a.std:.4f}' for a in self.f] + [str(self.used), str(self.rejected), str(self.scan_used)] + imu
+        return [f'{a.std:.4f}' for a in self.f] + [str(self.used), str(self.rejected), str(self.scan_used),
+                                                  str(self.lost[0] + 2 * self.lost[1])] + imu
+
+    def save(self, log_path):
+        """<log>_tof.csv: every ToF frame guide-4 used, with the attitude at each step, so a
+        flight's odometry can be re-run offline (tools/tof_replay.py)."""
+        path = str(log_path)[:-4] + '_tof.csv'
+        with open(path, 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(['t', 'roll', 'pitch', 'yaw', 'true_x', 'true_y'] + list(DIRECTIONS))
+            for t, r, p, y, tx, ty, zones in self.zone_log:
+                w.writerow([f'{t:.4f}', f'{r:.3f}', f'{p:.3f}', f'{y:.3f}', f'{tx:.4f}', f'{ty:.4f}'] +
+                           [';'.join(f'{v:.4f}' for v in zones[n]) if n in zones else '' for n in DIRECTIONS])
+        return (path,)
 
     def walls(self):
         return [(p.name, 'xyz'[p.axis], round(p.coord, 3)) for p in self.planes]
@@ -254,6 +277,9 @@ class ToFEstimator:
         with self.lock:
             frames = self.tof.frames()
             new = {n: z for n, (k, z) in frames.items() if k != self.seen.get(n)}
+            true = st.get('pos') or (math.nan, math.nan, math.nan)    # Gazebo truth (sim only)
+            self.zone_log.append((st['t'], st['roll'], st['pitch'], st['yaw'], true[0], true[1],
+                                  {n: frames[n][1] for n in new}))
             if self.f is None:
                 if len(frames) < len(DIRECTIONS):
                     return None, age                # wait for every sensor once
@@ -382,6 +408,8 @@ class ToFEstimator:
                 sum(1 for r in down if r == -math.inf) >= len(down) // 2 or self.f[2].x[0] < 0.12):
             self.f[2].update(c.rest_z + 0.005, 0.01, c.gate, st['t'], c.resync_s)
         self.used = self.rejected = 0
+        # Hits from the sensors along each horizontal axis (front/back -> x, left/right -> y)
+        facing = [sum(1 for h in hits if h[0] in HORIZONTAL and abs(h[2][a]) > 0.7) for a in (0, 1)]
         for axis in range(3):
             meas = []
             f = self.f[axis]
@@ -405,6 +433,8 @@ class ToFEstimator:
                     p.bad += 1
                     if p.bad >= 10:
                         self.planes.remove(p)
+            if axis < 2:
+                self._track_lost(axis, bool(meas), facing[axis], st['t'])
             accepted, rejected = [], []
             for p, m, lats in meas:
                 ok = self.f[axis].update(m, math.sqrt(c.sigma_meas ** 2 + p.var), c.gate, st['t'], c.resync_s)
@@ -416,6 +446,8 @@ class ToFEstimator:
             # A learned wall that keeps disagreeing while another wall on this axis agrees
             # was not a flat wall (a curved surface learned where it looked flat): forget it,
             # rather than let the filter re-synchronise onto it.
+            if axis < 2 and accepted:
+                self.lost[axis] = False
             for p, _ in accepted:
                 p.bad = 0
             if accepted:
@@ -474,6 +506,19 @@ class ToFEstimator:
             return None, []
         return statistics.median(v for v, _, _ in out), [x for _, _, x in out]
 
+    def _track_lost(self, axis, matched, seen, t):
+        """An axis whose walls matched no hit for resync_s while its sensors saw something is
+        lost (see lost_tol). Rejections are handled by AxisFilter.update (resync_s); this is
+        the other way to be lost: too far off for any hit to be matched at all."""
+        if matched or not seen:
+            self.unmatched_since[axis] = None
+            return
+        if self.unmatched_since[axis] is None:
+            self.unmatched_since[axis] = t
+        elif not self.lost[axis] and t - self.unmatched_since[axis] >= self.cfg.resync_s:
+            self.lost[axis] = True
+            self.lost_count += 1
+
     def _plane_of(self, hit, pos, learning=False):
         """(known wall this zone hit, or None; hit point relative to the drone). Grazing hits
         count too: a ray 7.5 deg off the corridor axis meets a side wall 3.8 m away, and
@@ -486,9 +531,11 @@ class ToFEstimator:
         rel = [off[i] + r * d[i] for i in range(3)]
         best = None
         for p in self.planes:
+            lost = p.axis < 2 and self.lost[p.axis] and not learning
             if p.axis < 2:
                 lat = pos[1 - p.axis] + rel[1 - p.axis]
-                if not p.lo - self.cfg.extent_margin <= lat <= p.hi + self.cfg.extent_margin:
+                margin = self.cfg.lost_tol if lost else self.cfg.extent_margin
+                if not p.lo - margin <= lat <= p.hi + margin:
                     continue                    # beyond the stretch of this wall seen so far
             err = abs(pos[p.axis] + rel[p.axis] - p.coord)
             # As tight as the uncertainty allows: walls are infinite planes here, so a hit on
@@ -496,7 +543,8 @@ class ToFEstimator:
             if learning:
                 tol = 0.05 + 3 * self.f[p.axis].std + self.cfg.learn_margin * r
             else:
-                tol = min(self.cfg.plane_tol, 0.03 + 3 * self.f[p.axis].std + 0.01 * r)
+                cap = self.cfg.lost_tol if lost else self.cfg.plane_tol
+                tol = min(cap, 0.03 + 3 * self.f[p.axis].std + 0.01 * r)
             if d[p.axis] * p.facing > 0.02 and err < tol and (best is None or err < best[0]):
                 best = (err, p)
         return (best[1] if best else None), rel
