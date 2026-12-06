@@ -69,3 +69,22 @@ ekf_map_node:
     pose1_config: [false, false, false, false, false, true,  false, false, false, false, false, false, false, false, false]
     pose1_queue_size: 10
     pose1_rejection_threshold: 3.0
+
+    # Trial (after tools/gslam_sweep.py --round 4): trust the velocity (guide 4) short-term and
+    # let SLAM only remove slow drift. robot_localization's defaults, with x / y process noise
+    # 0.05 -> 0.001 (uncomment, and set pose_xy_stddev 0.25 in msqto_bridge.py).
+    # process_noise_covariance: [0.001, 0,     0,    0,    0,    0,    0,     0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0.001, 0,    0,    0,    0,    0,     0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0.06, 0,    0,    0,    0,     0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0.03, 0,    0,    0,     0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0.03, 0,    0,     0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0.06, 0,     0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0.025, 0,     0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0.025, 0,    0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0.04, 0,    0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0,    0.01, 0,    0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0,    0,    0.01, 0,    0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0,    0,    0,    0.02, 0,    0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0,    0,    0,    0,    0.01, 0,    0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0,    0,    0,    0,    0,    0.01, 0,
+    #                            0,     0,     0,    0,    0,    0,    0,     0,     0,    0,    0,    0,    0,    0,    0.015]

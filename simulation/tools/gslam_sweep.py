@@ -68,9 +68,30 @@ ROUND2 = {
 # Round 3 swept SoMaSLAM's Manhattan parameters (4 Dec flights): no variant beat the original
 # (mean 50-52 cm vs 35.8 cm). Its variants: archive/somaslam/README.md.
 
-ROUNDS = {1: ROUND1, 2: ROUND2}
-ROUND_FLIGHTS = {}
-VARIANTS = ROUND2
+# Round 4 (odometry std values on the 5 Dec flights): smaller std_x / std_y / std_w make the
+# odometry edges stiffer, so the coarse wall lines pull the trajectory less between loop
+# closures. Compare 'base' on 104157 (no drift) with guide 4 alone there: 2.9 cm.
+ROUND4 = {
+    'base': {},
+    'std_x0.1': {'std_x': 0.1},
+    'std_x0.05': {'std_x': 0.05},
+    'std_y0.3': {'std_y': 0.3},
+    'std_y0.1': {'std_y': 0.1},
+    'std_w0.3': {'std_w': 0.3},
+    'std_w0.1': {'std_w': 0.1},
+    'all0.3': {'std_x': 0.1, 'std_y': 0.3, 'std_w': 0.3},
+    'all0.1': {'std_x': 0.1, 'std_y': 0.1, 'std_w': 0.1},
+    'all0.05': {'std_x': 0.05, 'std_y': 0.05, 'std_w': 0.05},
+}
+FLIGHTS_DEC5 = [
+    ('logs/flight_waypoints_20261205_104157.csv', 'worlds/rooms.sdf'),   # no drift
+    ('logs/flight_waypoints_20261205_104539.csv', 'worlds/rooms.sdf'),   # drift
+    ('logs/flight_waypoints_20261205_102918.csv', 'worlds/rooms.sdf'),   # drift
+]
+
+ROUNDS = {1: ROUND1, 2: ROUND2, 4: ROUND4}
+ROUND_FLIGHTS = {4: FLIGHTS_DEC5}
+VARIANTS = ROUND4
 
 
 def write_config(name, changes):
