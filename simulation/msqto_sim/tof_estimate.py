@@ -114,6 +114,13 @@ class ToFEstimatorConfig:
                                 # from every wall, so nothing is matched, rejected or learned) is
                                 # lost: its walls then match hits up to this far off (and this far
                                 # beyond the stretch seen) until one is accepted again
+    wall_yaw: bool = False      # correct the IMU heading from straight walls (msqto_sim/wall_heading.py):
+                                # the gyro's bias wanders after the ground calibration (~0.03 deg/s in the
+                                # simulated IMU, 11 deg in flight 20261207_110142), and every wall
+                                # measurement is turned into the world by this heading
+    wall_yaw_gain: float = 0.02 # per frame with walls: fraction of the wall heading's disagreement
+                                # applied (a few seconds' time constant at the ToF rate)
+    wall_yaw_range: float = 1.5 # m, zones further than this are not used for the wall directions
     drop_after: int = 0         # (0 = off) a learned wall rejected this many frames in a row while
                                 # another on its axis is accepted is forgotten. Off: it also dropped
                                 # good walls seen far away through gaps
@@ -236,6 +243,11 @@ class ToFEstimator:
         self.zone_log = []              # (t, roll, pitch, yaw, true x, true y, {sensor: zones}) per get(): save()
         self.scan = ScanOdometry() if self.cfg.scan_odom else None
         self.scan_used = 0              # axes the last scan match corrected (log)
+        self.yaw_off = 0.0              # rad, added to the IMU heading (wall_yaw)
+        self.wall_yaw_n = 0             # wall headings applied (total)
+        if self.cfg.wall_yaw:
+            from .frames import FrameExtractor
+            self.yaw_extractor = FrameExtractor(max_range=self.cfg.wall_yaw_range)
         if self.scan:
             from .frames import FrameExtractor
             self.extractor = FrameExtractor(max_range=self.scan.cfg.max_range, min_columns=2)
@@ -280,6 +292,9 @@ class ToFEstimator:
             true = st.get('pos') or (math.nan, math.nan, math.nan)    # Gazebo truth (sim only)
             self.zone_log.append((st['t'], st['roll'], st['pitch'], st['yaw'], true[0], true[1],
                                   {n: frames[n][1] for n in new}))
+            if self.cfg.wall_yaw:
+                st = dict(st)
+                st['yaw'] += math.degrees(self.yaw_off)
             if self.f is None:
                 if len(frames) < len(DIRECTIONS):
                     return None, age                # wait for every sensor once
@@ -294,6 +309,8 @@ class ToFEstimator:
                 if self.scan and any(n in HORIZONTAL for n in new):
                     self._scan_step(st, {n: z for n, (_, z) in frames.items() if n in HORIZONTAL})
                 self.last_tof_t = st['t']
+                if self.cfg.wall_yaw and 'front' in new:
+                    self._wall_yaw(st, frames)
             out = dict(st)
             out['pos'] = tuple(a.x[0] for a in self.f)
             out['vel'] = tuple(a.x[1] for a in self.f)
@@ -355,6 +372,19 @@ class ToFEstimator:
             sc.make_keyframe(st['t'], est)
             fx.clone()
             fy.clone()
+
+    def _wall_yaw(self, st, frames):
+        """Nudge the heading offset towards the heading the straight walls of the current
+        horizontal frames give (walls along x / y), resolved near the corrected heading."""
+        from .wall_heading import heading, walls, wrap
+        zones = {n: z for n, (_, z) in frames.items() if n in HORIZONTAL}
+        pts = self.yaw_extractor.points(zones, st['roll'], st['pitch'])
+        phis = [phi for phi, _, _ in walls(pts)]
+        yaw = math.radians(st['yaw'])
+        m = heading(phis, yaw) if phis else None
+        if m is not None:
+            self.yaw_off += self.cfg.wall_yaw_gain * wrap(m - yaw)
+            self.wall_yaw_n += 1
 
     def _predict(self, st):
         dt = st['t'] - self.t

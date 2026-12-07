@@ -66,7 +66,8 @@ def main():
     cfg = ToFEstimatorConfig()
     for kv in a.set:
         k, v = kv.split('=')
-        setattr(cfg, k, type(getattr(cfg, k))(v))
+        cur = getattr(cfg, k)
+        setattr(cfg, k, v.lower() in ('1', 'true', 'yes') if isinstance(cur, bool) else type(cur)(v))
     res, est = replay(a.log[:-4] + '_tof.csv', cfg)
     if not res:
         sys.exit('no estimate (never a frame from every sensor?)')
@@ -86,6 +87,8 @@ def main():
     print(f'x error RMS {rms(ex):.3f} m, max {max(map(abs, ex)):.3f} m')
     print(f'y error RMS {rms(ey):.3f} m, max {max(map(abs, ey)):.3f} m')
     print(f'axis declared lost {est.lost_count} times')
+    if est.cfg.wall_yaw:
+        print(f'wall headings applied {est.wall_yaw_n}, heading offset at the end {math.degrees(est.yaw_off):+.2f} deg')
 
 
 if __name__ == '__main__':

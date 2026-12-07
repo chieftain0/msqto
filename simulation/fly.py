@@ -120,7 +120,8 @@ def main():
                          'which fuses that pose with the IMU and the ToF velocity (step B)')
     ap.add_argument('--wall-heading', action='store_true',
                     help='with --position ros2: also give the map EKF a heading from straight walls '
-                         '(walls along x / y; msqto_sim/wall_heading.py)')
+                         '(walls along x / y; msqto_sim/wall_heading.py), and let guide 4 correct the '
+                         "IMU heading's drift from them (--wall-yaw)")
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
@@ -167,6 +168,8 @@ def main():
     elif args.estimator in ('tof', 'graphslam-original'):
         from msqto_sim.tof_estimate import ToFEstimator
         est_cfg = ToFEstimatorConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(ToFEstimatorConfig)})
+        if args.wall_heading:
+            est_cfg.wall_yaw = True     # walls along x / y assumed anyway: guide 4 uses them for its heading too
         imu = None
         if args.attitude == 'ros2':
             from msqto_sim.ros2_attitude import Ros2Attitude
