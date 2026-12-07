@@ -576,9 +576,16 @@ class ToFEstimator:
             rng = {k: r for _, _, r, k in rays}
 
             def wide(group):
-                if len({k % n for _, k in group}) >= max(3, (3 * n + 3) // 4):
+                cols = {k % n for _, k in group}
+                if len(cols) >= max(3, (3 * n + 3) // 4):
                     return True
                 if axis == 2:
+                    return False
+                # Far and narrow: a flat wall seen by two columns is also seen by every column
+                # between them. A gap means two different surfaces that only happen to line
+                # up: grazing hits far down a side wall and on the side of a cabinet, both at
+                # x = 6.0 through a doorway (flight 20261207_104724: wall learned 0.5 m short).
+                if max(cols) - min(cols) + 1 != len(cols):
                     return False
                 lat = [lateral[k] for _, k in group]
                 return max(lat) - min(lat) >= c.learn_width and min(rng[k] for _, k in group) >= c.learn_far
