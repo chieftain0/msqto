@@ -83,15 +83,25 @@ ROUND4 = {
     'all0.1': {'std_x': 0.1, 'std_y': 0.1, 'std_w': 0.1},
     'all0.05': {'std_x': 0.05, 'std_y': 0.05, 'std_w': 0.05},
 }
+# Round 4 result (mean RMSE over the three flights, cm): base 15.8; std_x0.05 14.8 (no-drift
+# flight 6.5 -> 3.1); std_y0.3 14.6; any lower std_w much worse (21-28: the gyro-bias drift
+# needs SLAM free to turn the heading). Round 5 combines the two that helped, std_w kept at 1.0.
+ROUND5 = {
+    'base': {},
+    'x0.05_y0.3': {'std_x': 0.05, 'std_y': 0.3},
+    'x0.05_y0.5': {'std_x': 0.05, 'std_y': 0.5},
+    'x0.1_y0.3': {'std_x': 0.1, 'std_y': 0.3},
+    'x0.02_y0.3': {'std_x': 0.02, 'std_y': 0.3},
+}
 FLIGHTS_DEC5 = [
     ('logs/flight_waypoints_20261205_104157.csv', 'worlds/rooms.sdf'),   # no drift
     ('logs/flight_waypoints_20261205_104539.csv', 'worlds/rooms.sdf'),   # drift
     ('logs/flight_waypoints_20261205_102918.csv', 'worlds/rooms.sdf'),   # drift
 ]
 
-ROUNDS = {1: ROUND1, 2: ROUND2, 4: ROUND4}
-ROUND_FLIGHTS = {4: FLIGHTS_DEC5}
-VARIANTS = ROUND4
+ROUNDS = {1: ROUND1, 2: ROUND2, 4: ROUND4, 5: ROUND5}
+ROUND_FLIGHTS = {4: FLIGHTS_DEC5, 5: FLIGHTS_DEC5}
+VARIANTS = ROUND5
 
 
 def write_config(name, changes):
