@@ -4,7 +4,7 @@
 # original's defaults.
 
 # odometry noise (the original's crazyflie example)
-std_x: 0.2
+std_x: 0.05      # 0.2 in the example; 0.05 from tools/gslam_sweep.py rounds 4-5
 std_y: 1.0
 std_w: 1.0
 # range noise: VL53L5CX ~1 cm, plus the zone footprint; 5 cm

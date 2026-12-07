@@ -101,6 +101,9 @@ FLIGHTS_DEC5 = [
 
 ROUNDS = {1: ROUND1, 2: ROUND2, 4: ROUND4, 5: ROUND5}
 ROUND_FLIGHTS = {4: FLIGHTS_DEC5, 5: FLIGHTS_DEC5}
+# Round 5 result: all within 14.2-16.1 cm mean (base 15.8), no better than std_x0.05 alone,
+# which is now in slam.yaml (no-drift flight 3.1 cm). Drift flights stay ~18-25 cm whatever
+# the std values: set by the distance between loop closures, not by these.
 VARIANTS = ROUND5
 
 
