@@ -50,7 +50,9 @@ class GraphSlamSourceConfig:
     slam_rate_hz: float = 7.5       # frames per second fed to SLAM
     slam_max_range: float = 1.5     # m, horizontal points further away are not used
     odom_scale: float = 0.0         # test only: odometry distance error (0.05 = reads 5 % long)
-    gyro_bias_dps: float = 0.0      # test only: yaw drift added to the odometry (deg/s)
+    gyro_bias_dps: float = 0.0      # test only: yaw drift added to the odometry (deg/s), after guide 4.
+                                    # fly.py --gyro-bias-dps puts it in guide 4's IMU heading instead
+                                    # (ToFEstimatorConfig.test_gyro_bias_dps), as a real gyro's
 
 
 class OriginalGraphSlamSource:

@@ -121,6 +121,9 @@ class ToFEstimatorConfig:
     wall_yaw_gain: float = 0.02 # per frame with walls: fraction of the wall heading's disagreement
                                 # applied (a few seconds' time constant at the ToF rate)
     wall_yaw_range: float = 1.5 # m, zones further than this are not used for the wall directions
+    test_gyro_bias_dps: float = 0.0  # test only: a constant gyro bias added to the IMU heading guide 4
+                                # reads (deg/s since the first reading), before the wall correction,
+                                # like a real gyro's (fly.py --gyro-bias-dps puts it here)
     drop_after: int = 0         # (0 = off) a learned wall rejected this many frames in a row while
                                 # another on its axis is accepted is forgotten. Off: it also dropped
                                 # good walls seen far away through gaps
@@ -245,6 +248,7 @@ class ToFEstimator:
         self.scan_used = 0              # axes the last scan match corrected (log)
         self.yaw_off = 0.0              # rad, added to the IMU heading (wall_yaw)
         self.wall_yaw_n = 0             # wall headings applied (total)
+        self.bias_t0 = None             # first IMU time (test_gyro_bias_dps)
         if self.cfg.wall_yaw:
             from .frames import FrameExtractor
             self.yaw_extractor = FrameExtractor(max_range=self.cfg.wall_yaw_range)
@@ -292,6 +296,11 @@ class ToFEstimator:
             true = st.get('pos') or (math.nan, math.nan, math.nan)    # Gazebo truth (sim only)
             self.zone_log.append((st['t'], st['roll'], st['pitch'], st['yaw'], true[0], true[1],
                                   {n: frames[n][1] for n in new}))
+            if self.cfg.test_gyro_bias_dps:
+                if self.bias_t0 is None:
+                    self.bias_t0 = st['t']
+                st = dict(st)
+                st['yaw'] += self.cfg.test_gyro_bias_dps * (st['t'] - self.bias_t0)
             if self.cfg.wall_yaw:
                 st = dict(st)
                 st['yaw'] += math.degrees(self.yaw_off)

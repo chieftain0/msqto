@@ -170,6 +170,10 @@ def main():
         est_cfg = ToFEstimatorConfig(**{f.name: getattr(args, f.name) for f in dataclasses.fields(ToFEstimatorConfig)})
         if args.wall_heading:
             est_cfg.wall_yaw = True     # walls along x / y assumed anyway: guide 4 uses them for its heading too
+        if args.gyro_bias_dps:
+            # test gyro bias goes into the IMU heading guide 4 reads, as a real gyro's would (so the
+            # wall heading correction sees it), not into SLAM's odometry after guide 4
+            est_cfg.test_gyro_bias_dps = args.gyro_bias_dps
         imu = None
         if args.attitude == 'ros2':
             from msqto_sim.ros2_attitude import Ros2Attitude
@@ -181,9 +185,11 @@ def main():
             from msqto_sim.slam_original import OriginalGraphSlamSource
             src_cfg = GraphSlamSourceConfig(**{f.name: getattr(args, f.name)
                                                for f in dataclasses.fields(GraphSlamSourceConfig)})
+            src_cfg.gyro_bias_dps = 0.0     # applied in guide 4's IMU heading instead (est_cfg above)
             source = OriginalGraphSlamSource(source, tof_array, src_cfg)
             print(f'[info] ... corrected by the ORIGINAL sparse-gslam (C++, Docker: sparse_gslam_ros/run_live.sh); '
-                  f'test odometry errors: scale {src_cfg.odom_scale:+.0%}, gyro bias {src_cfg.gyro_bias_dps} deg/s')
+                  f'test errors: odometry scale {src_cfg.odom_scale:+.0%}, '
+                  f'gyro bias {est_cfg.test_gyro_bias_dps} deg/s (in the IMU heading guide 4 reads)')
             if args.position == 'ros2':
                 from msqto_sim.ros2_fused import Ros2FusedSource
                 source = Ros2FusedSource(source, imu, wall_heading=args.wall_heading)
