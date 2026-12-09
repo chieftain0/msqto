@@ -203,7 +203,8 @@ def install(world=None):
     flight_mod.time = clock
     flight_mod.RcSender = lambda: rc
     flight_mod.GroundTruth = lambda: drone
-    flight_mod.BetaflightMonitor = lambda: FakeMonitor(rc, drone)
+    mon = FakeMonitor(rc, drone)
+    flight_mod.BetaflightMonitor = type('FakeMonitorClass', (), {'shared': staticmethod(lambda period=None: mon)})
     _ORIGINAL.setdefault('GroundTruth', bf_link.GroundTruth)
     _ORIGINAL.setdefault('ToFArray', tof.ToFArray)
     bf_link.GroundTruth = lambda: drone                # used by estimators built outside Flight

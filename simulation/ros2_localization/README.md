@@ -6,7 +6,29 @@ This replaces our own odometry, step by step, with standard ROS 2 packages. They
 |---|---|---|
 | A | raw IMU → `imu_filter_madgwick` (orientation) → `robot_localization` EKF; replaces Gazebo's perfect attitude | done |
 | B | x / y: the ORIGINAL sparse-gslam's pose fused in a second (map) EKF with the IMU and the ToF velocity; fly on it (`--position ros2`), plus a heading from straight walls (`--wall-heading`) | done |
-| C | the EKF's odometry fed to the original graph SLAM (`sparse_gslam_ros/`) | not planned for now: it would still need guide 4's velocity |
+| C | the EKF's odometry fed to the original graph SLAM (`sparse_gslam_ros/`) | done, as part of the simplified flow below |
+| Simplified | Betaflight's attitude (MSP) → guide 4 → ONE EKF (`odom → base_link`) → sparse-gslam (`map → odom`) → fly.py; no Madgwick, no map EKF, one wall-heading fix (inside guide 4) | built, not flown yet |
+
+## The simplified flow (`run.sh odom`)
+
+```
+Betaflight (MSP_ATTITUDE: roll, pitch 0.1 deg, heading 1 deg; every 10 ms)
+   -> guide 4 (ToF zones; straight walls fix its yaw with --wall-heading)
+   -> robot_localization ekf_odom_node (config/ekf_odom.yaml): guide 4's x, y, yaw + vx, vy
+      -> odometry/filtered, tf odom -> base_link
+   -> the original sparse-gslam (fed that odometry + the 24 ranges): its correction T = map -> odom
+   -> fly.py flies on T o odometry; height z from guide 4
+```
+
+- Python side: `msqto_sim/bf_attitude.py` (attitude), `msqto_sim/ros2_odom.py` (to and from the EKF).
+- ROS side: `odom.launch.py` starts the EKF and the bridge with `mode:=odom`: guide 4's pose comes in on tcp 5612 as kind 3, `odometry/filtered` goes out on tcp 5611 as `'<7d'` (t, x, y, yaw, vx, vy, yaw rate).
+- If the EKF's output is over 0.5 s old, guide 4 is passed through (`ekf_fallback` in the log).
+- In SITL Betaflight's attitude is computed from noise-free sensor data, so it is better than a real drone's. Test heading drift with `--gyro-bias-dps`.
+
+```bash
+bash ros2_localization/run.sh odom      # instead of run.sh
+/usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude betaflight --position odom-ekf --wall-heading
+```
 
 How the whole pipeline works, with results: [docs/3_localization_and_slam.md](../docs/3_localization_and_slam.md).
 
@@ -32,6 +54,7 @@ There's **no magnetometer**, so yaw comes from integrating the gyro and drifts w
 | `Dockerfile` | `ros:jazzy-ros-base` + `ros-jazzy-robot-localization` + `ros-jazzy-imu-filter-madgwick` (apt) |
 | `config/madgwick.yaml`, `config/ekf.yaml` | the packages' parameters |
 | `localization.launch.py` | starts both, plus the bridge |
+| `odom.launch.py`, `config/ekf_odom.yaml` | the simplified flow: one EKF + the bridge in mode odom |
 | `msqto_bridge.py` | ours: ZeroMQ ↔ ROS 2 topics. Raw IMU in on tcp 5610 → `imu/data_raw`; ToF velocity + SLAM pose in on tcp 5612 → `odom/twist`, `slam/pose`; `imu/data` + `odometry/filtered` + `odometry/map` out on tcp 5611 |
 | `build.sh`, `run.sh` | build the image; start the pipeline (at most 1 core, low priority) |
 

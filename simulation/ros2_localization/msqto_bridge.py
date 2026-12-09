@@ -15,10 +15,22 @@
                                    (msqto_sim/wall_heading.py; fly.py --wall-heading)
                                    -> wall/heading (PoseWithCovarianceStamped, map, yaw only)
                                    -> map EKF only
+                           kind 3 (mode odom): guide 4's pose x, y, yaw (m, rad; odom frame)
+                                   -> guide4/pose (PoseWithCovarianceStamped, odom) -> odom EKF
   out  PUB  tcp://*:5611   '<9d': t of the latest IMU sample, roll, pitch (imu/data), yaw, yaw
                            rate, x, y, vx, vy (odometry/filtered: the odom EKF); angles in rad, ROS
                            conventions (+roll right side down, +pitch nose down, +yaw counter-clockwise)
                            '<6d': t, x, y, yaw, vx, vy (odometry/map: the map EKF; vx, vy body frame)
+                           '<7d' (mode odom): t, x, y, yaw, vx, vy, yaw rate (odometry/filtered)
+
+Mode (ROS parameter `mode`):
+  full (default)  imu_filter_madgwick + odom EKF + map EKF (localization.launch.py), for
+                  fly.py --attitude ros2 [--position ros2]
+  odom            the simplified flow (odom.launch.py, run.sh odom), for fly.py --attitude
+                  betaflight --position odom-ekf: no IMU here (the attitude comes from
+                  Betaflight); one robot_localization EKF fuses guide 4's pose and velocity
+                  into odom -> base_link, and the original sparse-gslam on top gives map -> odom.
+                  Time: the newest sim time received on 5612.
 
 Gyro calibration: like Betaflight before arming, the first 2 s of IMU samples (drone on the
 ground, still) are averaged and that bias is subtracted from every later sample; nothing is
@@ -73,6 +85,11 @@ class Bridge(Node):
         self.declare_parameter('twist_stddev', 0.10)       # m/s, the ToF velocity
         self.declare_parameter('pose_xy_stddev', 0.25)     # m, the SLAM pose (loose: slow drift only, see ekf.yaml)
         self.declare_parameter('pose_yaw_stddev', 0.2)     # rad (11 deg): loose, so the wall heading sets yaw
+        self.declare_parameter('mode', 'full')
+        self.declare_parameter('g4_xy_stddev', 0.02)       # m, guide 4's pose (mode odom)
+        self.declare_parameter('g4_yaw_stddev', 0.02)      # rad (1.1 deg)
+        self.odom_mode = self.get_parameter('mode').value == 'odom'
+        self.pub_g4 = self.create_publisher(PoseWithCovarianceStamped, 'guide4/pose', 50)
         ctx = zmq.Context.instance()
         self.pull = ctx.socket(zmq.PULL)
         self.pull.bind('tcp://*:5610')
@@ -87,8 +104,12 @@ class Bridge(Node):
         self.roll_pitch = None
         self.count = 0
         self.create_timer(0.002, self.poll)
-        self.get_logger().info('msqto_bridge: IMU in on tcp 5610, velocity + SLAM pose in on tcp 5612, '
-                               'attitude/odometry out on tcp 5611')
+        if self.odom_mode:
+            self.get_logger().info('msqto_bridge (mode odom): guide-4 pose + velocity in on tcp 5612, '
+                                   'odom EKF odometry out on tcp 5611')
+        else:
+            self.get_logger().info('msqto_bridge: IMU in on tcp 5610, velocity + SLAM pose in on tcp 5612, '
+                                   'attitude/odometry out on tcp 5611')
 
     def poll(self):
         self.poll_imu()
@@ -109,7 +130,22 @@ class Bridge(Node):
             if len(data) != 40:
                 continue
             kind, t, a, b, c = struct.unpack('<5d', data)
-            if kind == 0:
+            if self.odom_mode:
+                self.t_sim = t if self.t_sim is None else max(self.t_sim, t)
+            if kind == 3:
+                m = PoseWithCovarianceStamped()
+                m.header.stamp = self.stamp(t)
+                m.header.frame_id = 'odom'
+                m.pose.pose.position.x, m.pose.pose.position.y = a, b
+                m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(c / 2), math.cos(c / 2)
+                sxy = self.get_parameter('g4_xy_stddev').value
+                m.pose.covariance[0] = m.pose.covariance[7] = sxy ** 2
+                m.pose.covariance[35] = self.get_parameter('g4_yaw_stddev').value ** 2
+                self.pub_g4.publish(m)
+                self.poses += 1
+                if self.poses % 2000 == 0:
+                    self.get_logger().info(f'{self.poses} guide-4 poses fused (sim t {t:.1f} s)')
+            elif kind == 0:
                 m = TwistWithCovarianceStamped()
                 m.header.stamp = self.stamp(t)
                 m.header.frame_id = 'base_link'
@@ -194,6 +230,14 @@ class Bridge(Node):
         self.roll_pitch = (roll, pitch)
 
     def on_odometry(self, msg):
+        if self.odom_mode:
+            if self.t_sim is None:
+                return
+            _, _, yaw = euler(msg.pose.pose.orientation)
+            tw = msg.twist.twist
+            self.out.send(struct.pack('<7d', self.t_sim, msg.pose.pose.position.x, msg.pose.pose.position.y,
+                                      yaw, tw.linear.x, tw.linear.y, tw.angular.z), zmq.NOBLOCK)
+            return
         if self.t_sim is None or self.roll_pitch is None:
             return
         _, _, yaw = euler(msg.pose.pose.orientation)

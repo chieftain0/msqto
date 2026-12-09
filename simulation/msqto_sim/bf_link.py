@@ -147,24 +147,44 @@ class Msp:
 
 
 class BetaflightMonitor(threading.Thread):
-    """Polls the ARMED flag and Betaflight's attitude estimate every 50 ms."""
+    """Polls the ARMED flag and Betaflight's attitude estimate every `period` seconds (50 ms;
+    bf_attitude.BetaflightAttitude asks for 10 ms). Only one MSP connection is allowed, so
+    everything shares one monitor: BetaflightMonitor.shared()."""
 
-    def __init__(self, port=PORT_MSP):
+    _shared = None
+
+    @classmethod
+    def shared(cls, period=None):
+        """The one monitor of this process (created and started on first use); a period given
+        here makes it poll at least that often."""
+        if cls._shared is None:
+            cls._shared = cls()
+            cls._shared.start()
+        if period is not None:
+            cls._shared.period = min(cls._shared.period, period)
+        return cls._shared
+
+    def __init__(self, port=PORT_MSP, period=0.05):
         super().__init__(daemon=True)
         self.msp = Msp(port)
         self.arm_bit = self.msp.arm_bit()
         self.armed, self.ok = False, True
+        self.period = period
         self.roll = self.pitch = self.yaw = 0.0
+        self.t_att = None               # time.monotonic() of the latest attitude reading
+        self.reads = 0                  # attitude readings so far
 
     def run(self):
         while True:
             try:
                 self.armed = bool((self.msp.status()['mode_flags'] >> self.arm_bit) & 1)
                 self.roll, self.pitch, self.yaw = self.msp.attitude()
+                self.t_att = time.monotonic()
+                self.reads += 1
             except Exception:
                 self.ok = False
                 return
-            time.sleep(0.05)
+            time.sleep(self.period)
 
 
 def quat_to_euler_deg(w, x, y, z):

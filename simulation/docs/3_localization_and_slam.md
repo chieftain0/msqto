@@ -550,6 +550,24 @@ drift. Lighter variants:
 
 ---
 
+### The simplified flow
+
+Built after a design review: fewer stages, standard frames.
+
+| Frame link | Given by |
+|---|---|
+| `odom → base_link` | one robot_localization EKF fusing guide 4's pose and velocity (`ros2_localization/config/ekf_odom.yaml`) |
+| `map → odom` | the original sparse-gslam (its correction `T`, `msqto_sim/slam_original.py`) |
+
+The attitude comes from Betaflight over MSP (`msqto_sim/bf_attitude.py`) instead of imu_filter_madgwick, and the only wall-heading correction is the one inside guide 4. The map EKF, `ros2_fused.py`'s wall heading and the IMU path through the bridge are not used. The old flows still work (`--attitude ros2`, `--position ros2`).
+
+```bash
+bash ros2_localization/run.sh odom
+/usr/bin/python3 fly.py waypoints missions/rooms.json --estimator graphslam-original --attitude betaflight --position odom-ekf --wall-heading
+```
+
+New log columns: `g4_x, g4_y, g4_yaw` (guide 4), `ekf_x, ekf_y, ekf_yaw, ekf_age, ekf_fallback` (the odom EKF); `odom_x...` is what SLAM was fed (the EKF's odometry, with any `--odom-scale`), and `x, y` is what the drone flew on (`T` ∘ that odometry).
+
 ## 3.16 Logs and tools
 
 Each flight writes, in `logs/`:

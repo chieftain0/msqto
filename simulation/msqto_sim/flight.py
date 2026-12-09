@@ -206,10 +206,9 @@ class Flight:
                             'With --estimator tof, the world needs ToF sensors (corridor, obstacle_course)')
             time.sleep(0.05)
         try:
-            self.mon = BetaflightMonitor()
+            self.mon = BetaflightMonitor.shared()   # already running if the attitude comes from Betaflight
         except OSError as e:
             raise Abort(f'cannot reach Betaflight MSP on TCP 5761 ({e}); close Configurator') from e
-        self.mon.start()
         if self.tof and not self.tof.wait(5.0):
             raise Abort('no ToF data: use a world with the Sensors system (obstacle_course)')
         st = self.state()

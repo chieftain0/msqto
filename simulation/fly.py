@@ -110,18 +110,22 @@ def main():
                        help='where position/velocity come from: Gazebo ground truth; estimated from the '
                             'ToF sensors + attitude only (guide 4; needs walls in range); or that estimate '
                             'corrected by the original sparse-gslam (docs/3_localization_and_slam.md)')
-    ap.add_argument('--attitude', choices=['truth', 'ros2'], default='truth',
+    ap.add_argument('--attitude', choices=['truth', 'ros2', 'betaflight'], default='truth',
                     help='with --estimator tof / graphslam-original: roll, pitch, yaw from '
-                         "Gazebo's perfect attitude (default), or from the drone's noisy IMU through "
-                         'ROS 2 imu_filter_madgwick + robot_localization (start ros2_localization/run.sh)')
-    ap.add_argument('--position', choices=['slam', 'ros2'], default='slam',
-                    help='with --estimator graphslam-original --attitude ros2: fly on the original '
-                         "sparse-gslam's corrected pose (default), or on robot_localization's map EKF, "
-                         'which fuses that pose with the IMU and the ToF velocity (step B)')
+                         "Gazebo's perfect attitude (default); from the drone's noisy IMU through "
+                         'ROS 2 imu_filter_madgwick + robot_localization (start ros2_localization/run.sh); '
+                         "or Betaflight's own attitude over MSP (msqto_sim/bf_attitude.py)")
+    ap.add_argument('--position', choices=['slam', 'ros2', 'odom-ekf'], default='slam',
+                    help="with --estimator graphslam-original: fly on the original sparse-gslam's "
+                         'corrected guide-4 odometry (default); on robot_localization\'s map EKF, which '
+                         'fuses that pose with the IMU and the ToF velocity (step B; --attitude ros2); or '
+                         'the simplified flow: guide 4 -> one robot_localization EKF (odom -> base_link) '
+                         '-> sparse-gslam (map -> odom) (start ros2_localization/run.sh odom; '
+                         'msqto_sim/ros2_odom.py)')
     ap.add_argument('--wall-heading', action='store_true',
-                    help='with --position ros2: also give the map EKF a heading from straight walls '
-                         '(walls along x / y; msqto_sim/wall_heading.py), and let guide 4 correct the '
-                         "IMU heading's drift from them (--wall-yaw)")
+                    help='walls along x / y assumed: guide 4 corrects its heading drift from straight '
+                         'walls (--wall-yaw); with --position ros2 the map EKF also gets a heading from '
+                         'them (msqto_sim/wall_heading.py)')
     add_dataclass_options(ap.add_argument_group('outer-loop gains'), Gains)
     add_dataclass_options(ap.add_argument_group('flight settings'), FlightConfig, skip=('log_dir',))
     add_dataclass_options(ap.add_argument_group('position error model (with --noisy)'), NoiseConfig)
@@ -145,8 +149,11 @@ def main():
                      f'reliably. Raise it with --z-offset {0.3 - lowest:.2f}')
     if args.position == 'ros2' and (args.estimator != 'graphslam-original' or args.attitude != 'ros2'):
         ap.error('--position ros2 needs --estimator graphslam-original --attitude ros2')
-    if args.wall_heading and args.position != 'ros2':
-        ap.error('--wall-heading needs --position ros2')
+    if args.position == 'odom-ekf' and (args.estimator != 'graphslam-original' or args.attitude == 'ros2'):
+        ap.error('--position odom-ekf needs --estimator graphslam-original and --attitude betaflight '
+                 '(or truth): its ROS 2 side (run.sh odom) has no IMU filter')
+    if args.wall_heading and args.estimator not in ('tof', 'graphslam-original'):
+        ap.error('--wall-heading needs --estimator tof or graphslam-original')
     use_tof = args.tof if args.tof is not None else args.mission == 'navigate'
     if args.estimator in ('tof', 'graphslam-original'):
         if args.tof is False:
@@ -178,14 +185,23 @@ def main():
         if args.attitude == 'ros2':
             from msqto_sim.ros2_attitude import Ros2Attitude
             imu = Ros2Attitude()
+        elif args.attitude == 'betaflight':
+            from msqto_sim.bf_attitude import BetaflightAttitude
+            imu = BetaflightAttitude()
         source = ToFEstimator(tof_array, imu=imu, cfg=est_cfg)
         print('[info] position and velocity from the ToF sensors + attitude only (no ground truth)'
-              + ('; attitude from the IMU via ROS 2' if imu else "; attitude: Gazebo's (perfect)"))
+              + {'ros2': '; attitude from the IMU via ROS 2', 'betaflight': "; attitude: Betaflight's (MSP)"}
+              .get(args.attitude, "; attitude: Gazebo's (perfect)"))
         if args.estimator == 'graphslam-original':
             from msqto_sim.slam_original import OriginalGraphSlamSource
             src_cfg = GraphSlamSourceConfig(**{f.name: getattr(args, f.name)
                                                for f in dataclasses.fields(GraphSlamSourceConfig)})
             src_cfg.gyro_bias_dps = 0.0     # applied in guide 4's IMU heading instead (est_cfg above)
+            if args.position == 'odom-ekf':
+                from msqto_sim.ros2_odom import Ros2OdomSource
+                source = Ros2OdomSource(source)
+                print('[info] ... fused by robot_localization (one EKF, odom -> base_link: guide 4 pose + '
+                      'velocity; start ros2_localization/run.sh odom)')
             source = OriginalGraphSlamSource(source, tof_array, src_cfg)
             print(f'[info] ... corrected by the ORIGINAL sparse-gslam (C++, Docker: sparse_gslam_ros/run_live.sh); '
                   f'test errors: odometry scale {src_cfg.odom_scale:+.0%}, '
