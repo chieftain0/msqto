@@ -1,12 +1,12 @@
 # Hardware
 
-## MCU 1
+## FC MCU
 
 * [STM32H743VIH6](https://www.st.com/resource/en/datasheet/stm32h743ai.pdf)
   * Familiar STM32 Ecosystem
   * Current and Supported by Betaflight
 
-## Communication
+## Coprocessor and RF
 
 * [ESP32-S3FH4R2](https://documentation.espressif.com/esp32-s3_datasheet_en.html)
   * WiFi 4 and Bluetooth (LE)
@@ -14,12 +14,6 @@
   * PSRAM (MB): 2
   * Communication: 2xI2C, 4xSPI, 3xUART, DVP
   * Full, per peripheral DMA
-
-## Battery
-
-* EVE 30PL 18650
-  * Capacity (mAh): 3000
-  * Continuous Discharge Current (A) : 60
 
 ## Motors
 
@@ -44,12 +38,10 @@
 * [STSPIN32F0](https://www.st.com/content/ccc/resource/technical/document/datasheet/group3/4a/93/f4/8d/fb/ac/4b/18/DM00330483/files/DM00330483.pdf/jcr:content/translations/en.DM00330483.pdf)
 
 * [CSD87350Q5D](https://www.ti.com/lit/ds/symlink/csd87350q5d.pdf)
-  * $V_\text{GS(th,  highside)}$ (V) = 2.1
-  * $V_\text{GS(th,  lowside)}$ (V) = 1.4
 
 ## Sensors
 
-* [ICM-40609-D]()
+* [ICM-40609-D](https://www.digikey.com/en/products/detail/tdk-invensense/ICM-40609-D/19200630)
   * Native SPI
   * Official Betaflight Support
 
@@ -64,3 +56,12 @@
   * Max FPS (I2C FM+, Normalized Data): 32
   * Max FPS (I2C FM): 16
   * Communication: I2C
+
+* [OV5640](https://cdn.sparkfun.com/datasheets/Sensors/LightImaging/OV5640_datasheet.pdf)
+  *
+  
+## Battery
+
+* EVE 30PL 18650
+  * Capacity (mAh): 3000
+  * Continuous Discharge Current (A) : 60
