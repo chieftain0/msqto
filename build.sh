@@ -4,26 +4,14 @@ set -e
 FIRMWARE_DIR="firmware"
 
 BETAFLIGHT_REPO="https://github.com/betaflight/betaflight.git"
-GCC_VERSION=""
 FC_CONFIG="MSQTO"
 
 check_dependencies() {
 	echo "Checking build dependencies..."
 
-	local dependencies=(
-		git
-		make
-		python3
-		arm-none-eabi-gcc
-		arm-none-eabi-g++
-		arm-none-eabi-objcopy
-		arm-none-eabi-objdump
-		arm-none-eabi-size
-	)
-
 	local missing=()
 
-	for tool in "${dependencies[@]}"; do
+	for tool in "$@"; do
 		if ! command -v "$tool" >/dev/null 2>&1; then
 			missing+=("$tool")
 		fi
@@ -40,7 +28,8 @@ check_dependencies() {
 
 build_fc() {
 
-	check_dependencies
+	check_dependencies git make python3 arm-none-eabi-gcc arm-none-eabi-g++ hell
+
 	echo "Building Flight Controller firmware..."
 
 	cd "$FIRMWARE_DIR"
@@ -55,7 +44,7 @@ build_fc() {
 
 	mkdir -p mk
 
-	echo "GCC_REQUIRED_VERSION = $GCC_VERSION" >mk/local.mk
+	echo "GCC_REQUIRED_VERSION = " >mk/local.mk
 
 	make CONFIG="$FC_CONFIG"
 
@@ -74,6 +63,9 @@ build_fc() {
 }
 
 build_coproc() {
+
+	check_dependencies idf.py
+
 	echo "Building Coprocessor firmware..."
 
 	# Coprocessor commands here
