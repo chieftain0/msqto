@@ -1,6 +1,6 @@
 # msqto
 
-![logo](logo.png)
+<img src="logo.png" alt="Logo" width="50%">
 
 Autonomous micro-drone for GPS-denied indoor navigation.
 
