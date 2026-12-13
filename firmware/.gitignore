@@ -1,4 +1,5 @@
 betaflight/
+dependencies.lock
 
 # Build artifacts
 bin/
