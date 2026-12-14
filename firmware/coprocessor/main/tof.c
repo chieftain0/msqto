@@ -20,7 +20,7 @@ i2c_master_bus_handle_t tof_i2c_bus = NULL;
 
 i2c_master_dev_handle_t tof_devices[TOF_COUNT] = {NULL};
 
-static esp_err_t tof_i2c_init(uint8_t tof_i2c_port, uint8_t tof_sda, uint8_t tof_scl)
+esp_err_t tof_i2c_init(uint8_t tof_i2c_port, uint8_t tof_sda, uint8_t tof_scl)
 {
     i2c_master_bus_config_t bus_config = {
         .clk_source = I2C_CLK_SRC_DEFAULT,
