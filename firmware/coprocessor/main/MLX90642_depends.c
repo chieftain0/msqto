@@ -9,7 +9,7 @@ static bool i2c_established = false;
 static uint8_t sda_pin;
 static uint8_t scl_pin;
 
-static const char *TAG_MLX90642 = "MLX90642_depends.c";
+static const char *TAG_MLX90642 = "MLX90642";
 
 static uint16_t defective_pixels_mask[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
 
