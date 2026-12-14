@@ -13,7 +13,74 @@ static const char *TAG_MLX90642 = "MLX90642";
 
 static uint16_t defective_pixels_mask[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
 
-int MLX90642_I2Cinit(uint8_t i2c_port, uint8_t addr, uint8_t sda, uint8_t scl, uint32_t freq, uint8_t int_pllup)
+int MLX90642_init(uint32_t i2c_speed, uint8_t i2c_port, uint8_t sda, uint8_t scl)
+{
+    int status = -1;
+    uint8_t thermal_refresh_rate;
+    uint8_t mlx90642_i2c_mode;
+
+    if (i2c_speed == 400000)
+    {
+        thermal_refresh_rate = MLX90642_REF_RATE_16HZ;
+        mlx90642_i2c_mode = MLX90642_I2C_MODE_FM;
+    }
+    else if (i2c_speed == 1000000)
+    {
+        thermal_refresh_rate = MLX90642_REF_RATE_32HZ;
+        mlx90642_i2c_mode = MLX90642_I2C_MODE_FM_PLUS;
+    }
+    else
+    {
+        ESP_LOGE(TAG_MLX90642, "Unsupported I2C speed: %u Hz. Supported speeds are 400 kHz and 1 MHz.", i2c_speed);
+        return status;
+    }
+
+    status = MLX90642_I2Csetup(i2c_port, SA_90642_DEFAULT, sda, scl, i2c_speed, 0);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "I2C Init Failure");
+        return status;
+    }
+    status = MLX90642_SetMeasMode(SA_90642_DEFAULT, MLX90642_CONT_MEAS_MODE);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "Thermal Set MEAS Failure");
+        return status;
+    }
+    status = MLX90642_SetOutputFormat(SA_90642_DEFAULT, MLX90642_NORMALIZED_DATA_OUTPUT);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "Thermal Set Output Format Failure");
+        return status;
+    }
+    status = MLX90642_SetRefreshRate(SA_90642_DEFAULT, thermal_refresh_rate);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "Thermal Set Refresh Rate Failure");
+        return status;
+    }
+    status = MLX90642_SetI2CMode(SA_90642_DEFAULT, mlx90642_i2c_mode);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "Set I2C Mode Failure");
+        return status;
+    }
+    status = MLX90642_GetDefect(SA_90642_DEFAULT);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "Thermal Get Defect Failure");
+        return status;
+    }
+    status = MLX90642_Init(SA_90642_DEFAULT);
+    if (status != 0)
+    {
+        ESP_LOGE(TAG_MLX90642, "Thermal Start Failure");
+        return status;
+    }
+    return status;
+}
+
+int MLX90642_I2Csetup(uint8_t i2c_port, uint8_t addr, uint8_t sda, uint8_t scl, uint32_t freq, uint8_t int_pllup)
 {
     ESP_LOGI(TAG_MLX90642, "Initializing I2C: port=%d, address=0x%02X, SDA=%d, SCL=%d, frequency=%lu Hz",
              i2c_port, addr, sda, scl, (unsigned long)freq);

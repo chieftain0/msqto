@@ -12,7 +12,7 @@
 #define CAM_I2C_PORT 0
 #define CAM_I2C_SDA_GPIO 5
 #define CAM_I2C_SCL_GPIO 6
-#define USE_I2C_FM
+#define CAM_I2C_FREQ 400000 // 400 kHz for MLX90642 and OV5640
 #define THERMAL_SENSOR_WIDTH 32
 #define THERMAL_SENSOR_HEIGHT 24
 #define THERMAL_PIXEL_COUNT (THERMAL_SENSOR_WIDTH * THERMAL_SENSOR_HEIGHT)
@@ -34,80 +34,34 @@ int8_t gray16_2_gray8(int16_t *src, uint8_t *dst, uint32_t pixel_count)
         return -1;
     }
 
+    int16_t max_val = INT16_MIN;
+    int16_t min_val = INT16_MAX;
+
     for (uint32_t i = 0; i < pixel_count; i++)
     {
-        // Convert 16-bit grayscale to 8-bit by right-shifting 8 bits
-        dst[i] = (uint8_t)(src[i] >> 8);
+        if (src[i] > max_val)
+        {
+            max_val = src[i];
+        }
+        if (src[i] < min_val)
+        {
+            min_val = src[i];
+        }
+    }
+
+    for (uint32_t i = 0; i < pixel_count; i++)
+    {
+        // Normalize the values to 8-bit range
+        dst[i] = (uint8_t)((src[i] - min_val) * 255 / (max_val - min_val));
     }
 
     return 0;
 }
 
-static int thermal_init()
-{
-    int status;
-
-#ifdef USE_I2C_FM_PLUS
-    uint32_t i2c_speed = 1000000;
-    uint8_t thermal_refresh_rate = MLX90642_REF_RATE_32HZ;
-    uint8_t mlx90642_i2c_mode = MLX90642_I2C_MODE_FM_PLUS;
-#elif defined(USE_I2C_FM)
-    uint32_t i2c_speed = 400000;
-    uint8_t thermal_refresh_rate = MLX90642_REF_RATE_16HZ;
-    uint8_t mlx90642_i2c_mode = MLX90642_I2C_MODE_FM;
-#else
-#error "Please define either USE_I2C_FM_PLUS or USE_I2C_FM to set the I2C speed and mode."
-#endif
-
-    status = MLX90642_I2Cinit(CAM_I2C_PORT, SA_90642_DEFAULT, CAM_I2C_SDA_GPIO, CAM_I2C_SCL_GPIO, i2c_speed, 0);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "I2C Init Failure");
-        return status;
-    }
-    status = MLX90642_SetMeasMode(SA_90642_DEFAULT, MLX90642_CONT_MEAS_MODE);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "Thermal Set MEAS Failure");
-        return status;
-    }
-    status = MLX90642_SetOutputFormat(SA_90642_DEFAULT, MLX90642_NORMALIZED_DATA_OUTPUT);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "Thermal Set Output Format Failure");
-        return status;
-    }
-    status = MLX90642_SetRefreshRate(SA_90642_DEFAULT, thermal_refresh_rate);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "Thermal Set Refresh Rate Failure");
-        return status;
-    }
-    status = MLX90642_SetI2CMode(SA_90642_DEFAULT, mlx90642_i2c_mode);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "Set I2C Mode Failure");
-        return status;
-    }
-    status = MLX90642_GetDefect(SA_90642_DEFAULT);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "Thermal Get Defect Failure");
-        return status;
-    }
-    status = MLX90642_Init(SA_90642_DEFAULT);
-    if (status != 0)
-    {
-        ESP_LOGE(MAIN_TAG, "Thermal Start Failure");
-        return status;
-    }
-    return status;
-}
-
 void app_main(void)
 {
     // Initialize the thermal sensor
-    if (thermal_init() != 0)
+    if (MLX90642_init(CAM_I2C_FREQ, CAM_I2C_PORT, CAM_I2C_SDA_GPIO, CAM_I2C_SCL_GPIO) != 0)
     {
         ESP_LOGE(MAIN_TAG, "Thermal Initialization Failure");
         vTaskDelay(pdMS_TO_TICKS(wait_before_reset));

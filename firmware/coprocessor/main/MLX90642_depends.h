@@ -29,8 +29,28 @@
 #include "freertos/task.h"
 
 #include <MLX90642.h>
+/**
+ * @brief Initializes the MLX90642 sensor.
+ * @param[in] i2c_speed The I2C clock frequency in Hz.
+ * @param[in] i2c_port The I2C port number to use.
+ * @param[in] sda The GPIO pin number for the I2C SDA line.
+ * @param[in] scl The GPIO pin number for the I2C SCL line.
+ * @retval 0 on success,-1 on failure.
+ */
+int MLX90642_init(uint32_t i2c_speed, uint8_t i2c_port, uint8_t sda, uint8_t scl);
 
-int MLX90642_I2Cinit(uint8_t i2c_port, uint8_t addr, uint8_t sda, uint8_t scl, uint32_t freq, uint8_t int_pllup);
+/**
+ * @brief Initializes the I2C interface for the MLX90642 sensor.
+ * @param[in] i2c_port The I2C port number to use.
+ * @param[in] addr The I2C address of the MLX90642 sensor.
+ * @param[in] sda The GPIO pin number for the I2C SDA line.
+ * @param[in] scl The GPIO pin number for the I2C SCL line.
+ * @param[in] freq The I2C clock frequency in Hz.
+ * @param[in] int_pllup Flag to enable internal pull-up resistors (1 to enable, 0 to disable).
+ * @retval 0 on success, -1 on failure.
+ *
+ */
+int MLX90642_I2Csetup(uint8_t i2c_port, uint8_t addr, uint8_t sda, uint8_t scl, uint32_t freq, uint8_t int_pllup);
 
 /** MLX90642 block read I2C command
  * @note For more information refer to the MLX90642 datasheet
