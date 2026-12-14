@@ -1,17 +1,38 @@
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
+#include "esp_wifi.h"
+#include "esp_event.h"
 #include "esp_log.h"
+#include "esp_netif.h"
+#include "nvs_flash.h"
+#include "esp_err.h"
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/event_groups.h"
 
 #include "esp_camera.h"
 #include "esp_jpeg_enc.h"
 #include "camera.h"
 #include "MLX90642_depends.h"
 
+#include "tof.h"
+
+#include "secret.h" // Contains Wi-Fi credentials and other sensitive information
+
+#if !defined(WIFI_SSID) || !defined(WIFI_PASSWORD)
+#error "Please define WIFI_SSID and WIFI_PASSWORD in secret.h"
+#endif
+
 #define CAM_I2C_PORT 0
-#define CAM_I2C_SDA_GPIO 5
-#define CAM_I2C_SCL_GPIO 6
+#define CAM_SDA_GPIO GPIO_NUM_5
+#define CAM_SCL_GPIO GPIO_NUM_6
 #define CAM_I2C_FREQ 400000 // 400 kHz for MLX90642 and OV5640
 #define THERMAL_SENSOR_WIDTH 32
 #define THERMAL_SENSOR_HEIGHT 24
@@ -22,6 +43,11 @@ static int16_t thermal_raw_frame[THERMAL_PIXEL_COUNT] = {0};
 static uint8_t thermal_gray8_frame[THERMAL_PIXEL_COUNT] = {0};
 static uint8_t thermal_jpeg_frame[THERMAL_MAX_FRAME_SIZE_BYTES] = {0};
 static int32_t thermal_jpeg_frame_len = 0;
+
+#define TOF_I2C_PORT I2C_NUM_1
+#define TOF_SDA_GPIO GPIO_NUM_21
+#define TOF_SCL_GPIO GPIO_NUM_16
+#define TOF_I2C_FREQ 400000
 
 static uint16_t wait_before_reset = 1000;
 static const char *MAIN_TAG = "MAIN";
@@ -61,7 +87,7 @@ int8_t gray16_2_gray8(int16_t *src, uint8_t *dst, uint32_t pixel_count)
 void app_main(void)
 {
     // Initialize the thermal sensor
-    if (MLX90642_init(CAM_I2C_FREQ, CAM_I2C_PORT, CAM_I2C_SDA_GPIO, CAM_I2C_SCL_GPIO) != 0)
+    if (MLX90642_init(CAM_I2C_FREQ, CAM_I2C_PORT, CAM_SDA_GPIO, CAM_SCL_GPIO) != 0)
     {
         ESP_LOGE(MAIN_TAG, "Thermal Initialization Failure");
         vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
