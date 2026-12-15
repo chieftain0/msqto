@@ -1,6 +1,6 @@
 .vscode
 .DS_Store
-
+eim_config.toml
 betaflight/
 dependencies.lock
 

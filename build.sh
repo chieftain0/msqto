@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
+set -e
 
 FIRMWARE_DIR="firmware"
 FC_CONFIG="MSQTO"
@@ -79,7 +79,7 @@ check_and_source_esp_idf() {
 	info "Checking for ESP-IDF presence..."
 	if ! command -v "idf.py" >/dev/null 2>&1; then
 		local export_script
-		export_script=$(find ~ -path "*/esp-idf/export.sh" 2>/dev/null || true)
+		export_script=$(find ~ -path "*/tools/activate*.sh" 2>/dev/null || true)
 		if [ -z "$export_script" ]; then
 			error "ESP-IDF not found."
 			return 1
