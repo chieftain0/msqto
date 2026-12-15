@@ -68,7 +68,7 @@ The firmware then can be flashed to the Flight Controller MCU using the same scr
 
 ## Building and Flashing the Coprocessor Firmware
 
-Install ESP-IDf and the required dependencies for building the coprocessor firmware:
+Install ESP-IDF and the required dependencies for building the coprocessor firmware:
 
 ```bash
 sudo apt update && sudo apt install -y eim-cli && eim install -t esp32s3
