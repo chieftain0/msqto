@@ -17,6 +17,11 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "driver/i2c_master.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 /**
  * @brief Structure VL53L5CX_Platform needs to be filled by the customer,
  * depending on his platform. At least, it contains the VL53L5CX I2C address.
@@ -31,6 +36,7 @@ typedef struct
 	 * needs to be added */
 	/* Example for most standard platform : I2C address of sensor */
 	uint16_t address;
+	uint8_t index;
 
 } VL53L5CX_Platform;
 
@@ -68,6 +74,30 @@ typedef struct
 // #define VL53L5CX_DISABLE_TARGET_STATUS
 // #define VL53L5CX_DISABLE_MOTION_INDICATOR
 
+#define TOF_I2C_TIMEOUT 10
+#define TOF_COUNT 6
+#define TOF_DEFAULT_ADDR 0x52
+
+extern const uint8_t tof_lpn_pins[TOF_COUNT];
+extern const uint8_t tof_int_pins[TOF_COUNT];
+extern const uint8_t tof_addresses[TOF_COUNT];
+
+extern VL53L5CX_Platform tof_platform[TOF_COUNT];
+
+
+/*
+ * @brief A function used to initialize the I2C communication. This
+ * function is called by the API before any other action. It is used to setup
+ * the I2C communication, and to initialize the platform descriptor.
+ * @param (uint8_t) i2c_port : I2C port number to use. This value is used to select the I2C peripheral on the host.
+ * @param (uint8_t) sda : GPIO number to use for I2C SDA line.
+ * @param (uint8_t) scl : GPIO number to use for I2C SCL line.
+ * @param (uint32_t) freq : I2C clock frequency in Hz.
+ * @param (uint8_t) int_pllup : Flag to enable internal pull-up resistors (1 to enable, 0 to disable).
+ * @return (uint8_t) status : 0 if OK
+ */
+uint8_t VL53L5CX_I2C_init(uint8_t i2c_port, uint8_t sda, uint8_t scl, uint32_t freq, uint8_t int_pllup);
+
 /**
  * @param (VL53L5CX_Platform*) p_platform : Pointer of VL53L5CX platform
  * structure.
@@ -75,11 +105,7 @@ typedef struct
  * @param (uint8_t) *p_values : Pointer of value to read.
  * @return (uint8_t) status : 0 if OK
  */
-
-uint8_t VL53L5CX_RdByte(
-	VL53L5CX_Platform *p_platform,
-	uint16_t RegisterAdress,
-	uint8_t *p_value);
+uint8_t VL53L5CX_RdByte(VL53L5CX_Platform *p_platform, uint16_t RegisterAdress, uint8_t *p_value);
 
 /**
  * @brief Mandatory function used to write one single byte.
@@ -89,11 +115,7 @@ uint8_t VL53L5CX_RdByte(
  * @param (uint8_t) value : Pointer of value to write.
  * @return (uint8_t) status : 0 if OK
  */
-
-uint8_t VL53L5CX_WrByte(
-	VL53L5CX_Platform *p_platform,
-	uint16_t RegisterAdress,
-	uint8_t value);
+uint8_t VL53L5CX_WrByte(VL53L5CX_Platform *p_platform, uint16_t RegisterAdress, uint8_t value);
 
 /**
  * @brief Mandatory function used to read multiples bytes.
@@ -104,12 +126,7 @@ uint8_t VL53L5CX_WrByte(
  * @param (uint32_t) size : Size of *p_values buffer.
  * @return (uint8_t) status : 0 if OK
  */
-
-uint8_t VL53L5CX_RdMulti(
-	VL53L5CX_Platform *p_platform,
-	uint16_t RegisterAdress,
-	uint8_t *p_values,
-	uint32_t size);
+uint8_t VL53L5CX_RdMulti(VL53L5CX_Platform *p_platform, uint16_t RegisterAdress, uint8_t *p_values, uint32_t size);
 
 /**
  * @brief Mandatory function used to write multiples bytes.
@@ -120,12 +137,7 @@ uint8_t VL53L5CX_RdMulti(
  * @param (uint32_t) size : Size of *p_values buffer.
  * @return (uint8_t) status : 0 if OK
  */
-
-uint8_t VL53L5CX_WrMulti(
-	VL53L5CX_Platform *p_platform,
-	uint16_t RegisterAdress,
-	uint8_t *p_values,
-	uint32_t size);
+uint8_t VL53L5CX_WrMulti(VL53L5CX_Platform *p_platform, uint16_t RegisterAdress, uint8_t *p_values, uint32_t size);
 
 /**
  * @brief Optional function, only used to perform an hardware reset of the
@@ -136,9 +148,7 @@ uint8_t VL53L5CX_WrMulti(
  * structure.
  * @return (uint8_t) status : 0 if OK
  */
-
-uint8_t VL53L5CX_Reset_Sensor(
-	VL53L5CX_Platform *p_platform);
+uint8_t VL53L5CX_Reset_Sensor(VL53L5CX_Platform *p_platform);
 
 /**
  * @brief Mandatory function, used to swap a buffer. The buffer size is always a
@@ -146,10 +156,8 @@ uint8_t VL53L5CX_Reset_Sensor(
  * @param (uint8_t*) buffer : Buffer to swap, generally uint32_t
  * @param (uint16_t) size : Buffer size to swap
  */
+void VL53L5CX_SwapBuffer(uint8_t *buffer, uint16_t size);
 
-void VL53L5CX_SwapBuffer(
-	uint8_t *buffer,
-	uint16_t size);
 /**
  * @brief Mandatory function, used to wait during an amount of time. It must be
  * filled as it's used into the API.
@@ -158,9 +166,6 @@ void VL53L5CX_SwapBuffer(
  * @param (uint32_t) TimeMs : Time to wait in ms.
  * @return (uint8_t) status : 0 if wait is finished.
  */
-
-uint8_t VL53L5CX_WaitMs(
-	VL53L5CX_Platform *p_platform,
-	uint32_t TimeMs);
+uint8_t VL53L5CX_WaitMs(VL53L5CX_Platform *p_platform, uint32_t TimeMs);
 
 #endif // _PLATFORM_H_

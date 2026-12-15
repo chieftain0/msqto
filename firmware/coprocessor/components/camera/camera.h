@@ -23,5 +23,6 @@
 #define CAM_PIN_PCLK 38
 
 esp_err_t init_camera(int8_t i2c_port);
+int8_t gray16_2_gray8(int16_t *src, uint8_t *dst, uint32_t pixel_count);
 
 #endif // CAMERA_H

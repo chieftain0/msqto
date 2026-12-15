@@ -12,6 +12,7 @@
 #include "esp_netif.h"
 #include "nvs_flash.h"
 #include "esp_err.h"
+#include "driver/gpio.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -22,7 +23,7 @@
 #include "camera.h"
 #include "MLX90642_depends.h"
 
-#include "tof.h"
+#include "vl53l5cx_api.h"
 
 #include "secret.h" // Contains Wi-Fi credentials and other sensitive information
 
@@ -31,8 +32,8 @@
 #endif
 
 #define CAM_I2C_PORT 0
-#define CAM_SDA_GPIO GPIO_NUM_5
-#define CAM_SCL_GPIO GPIO_NUM_6
+#define CAM_SDA_GPIO GPIO_NUM_48
+#define CAM_SCL_GPIO GPIO_NUM_47
 #define CAM_I2C_FREQ 400000 // 400 kHz for MLX90642 and OV5640
 #define THERMAL_SENSOR_WIDTH 32
 #define THERMAL_SENSOR_HEIGHT 24
@@ -48,41 +49,13 @@ static int32_t thermal_jpeg_frame_len = 0;
 #define TOF_SDA_GPIO GPIO_NUM_21
 #define TOF_SCL_GPIO GPIO_NUM_16
 #define TOF_I2C_FREQ 400000
+VL53L5CX_Configuration tof[TOF_COUNT];
+VL53L5CX_ResultsData tof_results[TOF_COUNT];
+uint8_t tof_is_alive[TOF_COUNT] = {0};
+uint8_t tof_is_ready[TOF_COUNT] = {0};
 
 static uint16_t wait_before_reset = 1000;
 static const char *MAIN_TAG = "MAIN";
-
-int8_t gray16_2_gray8(int16_t *src, uint8_t *dst, uint32_t pixel_count)
-{
-    if (src == NULL || dst == NULL)
-    {
-        ESP_LOGE(MAIN_TAG, "Invalid source or destination pointer");
-        return -1;
-    }
-
-    int16_t max_val = INT16_MIN;
-    int16_t min_val = INT16_MAX;
-
-    for (uint32_t i = 0; i < pixel_count; i++)
-    {
-        if (src[i] > max_val)
-        {
-            max_val = src[i];
-        }
-        if (src[i] < min_val)
-        {
-            min_val = src[i];
-        }
-    }
-
-    for (uint32_t i = 0; i < pixel_count; i++)
-    {
-        // Normalize the values to 8-bit range
-        dst[i] = (uint8_t)((src[i] - min_val) * 255 / (max_val - min_val));
-    }
-
-    return 0;
-}
 
 void app_main(void)
 {
@@ -122,6 +95,55 @@ void app_main(void)
         ESP_LOGE(MAIN_TAG, "Camera Initialization Failure");
         vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
         esp_restart();
+    }
+
+    // Initialize the ToF sensors
+    for (int i = 0; i < TOF_COUNT; i++)
+    {
+        gpio_reset_pin((gpio_num_t)tof_lpn_pins[i]);
+        gpio_set_direction((gpio_num_t)tof_lpn_pins[i], GPIO_MODE_OUTPUT);
+        gpio_set_level((gpio_num_t)tof_lpn_pins[i], 0);
+    }
+    if (VL53L5CX_I2C_init(TOF_I2C_PORT, TOF_SDA_GPIO, TOF_SCL_GPIO, TOF_I2C_FREQ, 0) != 0)
+    {
+        ESP_LOGE(MAIN_TAG, "ToF I2C Initialization Failure");
+        vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+        esp_restart();
+    }
+    for (int i = 0; i < TOF_COUNT; i++)
+    {
+        gpio_set_level((gpio_num_t)tof_lpn_pins[i], 1);
+        vTaskDelay(pdMS_TO_TICKS(10)); // Wait for the sensor to power up
+        tof[i].platform.address = VL53L5CX_DEFAULT_I2C_ADDRESS;
+        tof[i].platform.index = i;
+        if (vl53l5cx_is_alive(&tof[i], &tof_is_alive[i]) != VL53L5CX_STATUS_OK || !tof_is_alive[i])
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d is not alive", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
+        if (vl53l5cx_init(&tof[i]) != VL53L5CX_STATUS_OK)
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d Initialization Failure", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
+        if (vl53l5cx_set_i2c_address(&tof[i], tof_addresses[i]) != VL53L5CX_STATUS_OK)
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d I2C Address Setting Failure", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
+        tof[i].platform.address = tof_addresses[i];
+
+        // TODO: Check outputs
+        vl53l5cx_set_resolution(&tof[i], VL53L5CX_RESOLUTION_4X4);
+        vl53l5cx_set_ranging_frequency_hz(&tof[i], 30);
+        vl53l5cx_set_ranging_mode(&tof[i], VL53L5CX_RANGING_MODE_CONTINUOUS);
+        vl53l5cx_start_ranging(&tof[i]);
+        ESP_LOGI(MAIN_TAG, "ToF Sensor %d initialized at I2C address 0x%02X", i, tof_addresses[i]);
+
+        // TODO: Create a task to monitor interrupts from the ToF sensors and read data when available
     }
 
     while (1)

@@ -17,9 +17,7 @@
 #pragma anon_unions
 #endif
 
-
-
-#include "platform.h"
+#include "tof_platform.h"
 
 /**
  * @brief Current driver version.

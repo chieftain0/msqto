@@ -15,7 +15,7 @@
 #ifndef VL53L5CX_BUFFERS_H_
 #define VL53L5CX_BUFFERS_H_
 
-#include "platform.h"
+#include "tof_platform.h"
 
 /**
  * @brief Inner internal number of targets.

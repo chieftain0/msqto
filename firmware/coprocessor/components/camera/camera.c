@@ -52,3 +52,35 @@ esp_err_t init_camera(int8_t i2c_port)
 
     return ESP_OK;
 }
+
+int8_t gray16_2_gray8(int16_t *src, uint8_t *dst, uint32_t pixel_count)
+{
+    if (src == NULL || dst == NULL)
+    {
+        ESP_LOGE(CAM_TAG, "Invalid source or destination pointer");
+        return -1;
+    }
+
+    int16_t max_val = INT16_MIN;
+    int16_t min_val = INT16_MAX;
+
+    for (uint32_t i = 0; i < pixel_count; i++)
+    {
+        if (src[i] > max_val)
+        {
+            max_val = src[i];
+        }
+        if (src[i] < min_val)
+        {
+            min_val = src[i];
+        }
+    }
+
+    for (uint32_t i = 0; i < pixel_count; i++)
+    {
+        // Normalize the values to 8-bit range
+        dst[i] = (uint8_t)((src[i] - min_val) * 255 / (max_val - min_val));
+    }
+
+    return 0;
+}

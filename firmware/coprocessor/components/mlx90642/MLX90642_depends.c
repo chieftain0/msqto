@@ -153,7 +153,7 @@ int MLX90642_I2CRead(uint8_t slaveAddr, uint16_t startAddress, uint16_t nMemAddr
     uint8_t addr[2] = {(uint8_t)(startAddress >> 8), (uint8_t)(startAddress & 0xFF)};
     uint8_t buf[2 * nMemAddressRead];
 
-    if (i2c_master_transmit_receive(mlx90642_device_handle, addr, sizeof(addr), buf, sizeof(buf), I2C_TIMEOUT) != ESP_OK)
+    if (i2c_master_transmit_receive(mlx90642_device_handle, addr, sizeof(addr), buf, sizeof(buf), MLX90642_I2C_TIMEOUT) != ESP_OK)
     {
         ESP_LOGE(TAG_MLX90642, "I2C read failed at address 0x%04X", startAddress);
         return -1;
@@ -194,7 +194,7 @@ int MLX90642_Config(uint8_t slaveAddr, uint16_t writeAddress, uint16_t wData)
                       (uint8_t)(writeAddress >> 8), (uint8_t)(writeAddress & 0xFF),
                       (uint8_t)(wData >> 8), (uint8_t)(wData & 0xFF)};
 
-    if (i2c_master_transmit(mlx90642_device_handle, buf, sizeof(buf), I2C_TIMEOUT) != ESP_OK)
+    if (i2c_master_transmit(mlx90642_device_handle, buf, sizeof(buf), MLX90642_I2C_TIMEOUT) != ESP_OK)
     {
         ESP_LOGE(TAG_MLX90642, "Configuration write failed at register 0x%04X", writeAddress);
         return -1;
@@ -228,7 +228,7 @@ int MLX90642_I2CCmd(uint8_t slaveAddr, uint16_t i2c_cmd)
     uint8_t buf[4] = {(uint8_t)(MLX90642_CMD_OPCODE >> 8), (uint8_t)(MLX90642_CMD_OPCODE & 0xFF),
                       (uint8_t)(i2c_cmd >> 8), (uint8_t)(i2c_cmd & 0xFF)};
 
-    if (i2c_master_transmit(mlx90642_device_handle, buf, sizeof(buf), I2C_TIMEOUT) != ESP_OK)
+    if (i2c_master_transmit(mlx90642_device_handle, buf, sizeof(buf), MLX90642_I2C_TIMEOUT) != ESP_OK)
     {
         ESP_LOGE(TAG_MLX90642, "Failed to send I2C command 0x%04X", i2c_cmd);
         return -1;
@@ -258,7 +258,7 @@ int MLX90642_WakeUp(uint8_t slaveAddr)
     }
 
     uint8_t buf = 0x57;
-    if (i2c_master_transmit(mlx90642_device_handle, &buf, 1, I2C_TIMEOUT) != ESP_OK)
+    if (i2c_master_transmit(mlx90642_device_handle, &buf, 1, MLX90642_I2C_TIMEOUT) != ESP_OK)
     {
         ESP_LOGE(TAG_MLX90642, "Wake-up command failed for slave 0x%02X", slaveAddr);
         return -1;
