@@ -49,6 +49,8 @@ static int32_t thermal_jpeg_frame_len = 0;
 #define TOF_SDA_GPIO GPIO_NUM_21
 #define TOF_SCL_GPIO GPIO_NUM_16
 #define TOF_I2C_FREQ 400000
+#define TOF_RESOLUTION VL53L5CX_RESOLUTION_4X4
+#define TOF_REFRESH_RATE 30
 VL53L5CX_Configuration tof[TOF_COUNT];
 VL53L5CX_ResultsData tof_results[TOF_COUNT];
 uint8_t tof_is_alive[TOF_COUNT] = {0};
@@ -136,11 +138,30 @@ void app_main(void)
         }
         tof[i].platform.address = tof_addresses[i];
 
-        // TODO: Check outputs
-        vl53l5cx_set_resolution(&tof[i], VL53L5CX_RESOLUTION_4X4);
-        vl53l5cx_set_ranging_frequency_hz(&tof[i], 30);
-        vl53l5cx_set_ranging_mode(&tof[i], VL53L5CX_RANGING_MODE_CONTINUOUS);
-        vl53l5cx_start_ranging(&tof[i]);
+        if (vl53l5cx_set_resolution(&tof[i], TOF_RESOLUTION) != VL53L5CX_STATUS_OK)
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d Resolution Setting Failure", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
+        if (vl53l5cx_set_ranging_frequency_hz(&tof[i], TOF_REFRESH_RATE) != VL53L5CX_STATUS_OK)
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d Ranging Frequency Setting Failure", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
+        if (vl53l5cx_set_ranging_mode(&tof[i], VL53L5CX_RANGING_MODE_CONTINUOUS) != VL53L5CX_STATUS_OK)
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d Ranging Mode Setting Failure", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
+        if (vl53l5cx_start_ranging(&tof[i]) != VL53L5CX_STATUS_OK)
+        {
+            ESP_LOGE(MAIN_TAG, "ToF Sensor %d Ranging Start Failure", i);
+            vTaskDelay(pdMS_TO_TICKS(wait_before_reset));
+            esp_restart();
+        }
         ESP_LOGI(MAIN_TAG, "ToF Sensor %d initialized at I2C address 0x%02X", i, tof_addresses[i]);
 
         // TODO: Create a task to monitor interrupts from the ToF sensors and read data when available
