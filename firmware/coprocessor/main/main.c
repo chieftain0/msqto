@@ -48,7 +48,7 @@ static int32_t thermal_jpeg_frame_len = 0;
 #define TOF_I2C_PORT I2C_NUM_1
 #define TOF_SDA_GPIO GPIO_NUM_21
 #define TOF_SCL_GPIO GPIO_NUM_16
-#define TOF_I2C_FREQ 400000
+#define TOF_I2C_FREQ 1000000
 #define TOF_RESOLUTION VL53L5CX_RESOLUTION_4X4
 #define TOF_REFRESH_RATE 30
 VL53L5CX_Configuration tof[TOF_COUNT];
