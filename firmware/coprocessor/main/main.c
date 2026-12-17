@@ -61,6 +61,10 @@ static const char *MAIN_TAG = "MAIN";
 
 void app_main(void)
 {
+    // esp_log_level_set("*", ESP_LOG_WARN);
+    //  Uncomment the line below to disable all logs
+    //  esp_log_level_set("*", ESP_LOG_NONE);
+
     // Initialize the thermal sensor
     if (MLX90642_init(CAM_I2C_FREQ, CAM_I2C_PORT, CAM_SDA_GPIO, CAM_SCL_GPIO) != 0)
     {
