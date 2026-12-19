@@ -57,13 +57,13 @@ sudo apt update && sudo apt install -y git make python3 gcc-arm-none-eabi stlink
 The Flight Controller MCU runs Betaflight firmware. The build script clones the Betaflight repository, adds the necessary configurations and builds the firmware.
 
 ```bash
-./build.sh -build_fc
+./msqto.sh -build_fc
 ```
 
 The firmware then can be flashed to the Flight Controller MCU using the same script file with ST-Link.
 
 ```bash
-./build.sh -flash_fc
+./msqto.sh -flash_fc
 ```
 
 ## Building and Flashing the Coprocessor Firmware
@@ -77,11 +77,11 @@ sudo apt update && sudo apt install -y eim-cli && eim install -t esp32s3
 Build the coprocessor firmware using the provided script:
 
 ```bash
-./build.sh -build_coproc
+./msqto.sh -build_coproc
 ```
 
 The coprocessor can be flashed using the onboard USB-UART bridge and the provided script.
 
 ```bash
-./build.sh -flash_coproc
+./msqto.sh -flash_coproc
 ```
