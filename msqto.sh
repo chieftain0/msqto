@@ -34,15 +34,23 @@ build_fc() {
 	info "Building Flight Controller firmware..."
 	cd "$FIRMWARE_DIR"
 	if [ ! -d betaflight/.git ]; then
-		git clone --depth 1 --single-branch --branch master --recurse-submodules --shallow-submodules "$BETAFLIGHT_REPO"
+		if ! git clone --depth 1 --single-branch --branch master --recurse-submodules --shallow-submodules "$BETAFLIGHT_REPO"; then
+			error "Failed to clone Betaflight repository."
+			return 1
+		fi
 	fi
 	cp -aT betaflight_config/ betaflight/
 	cd betaflight
 	mkdir -p mk
 	echo "GCC_REQUIRED_VERSION = " >mk/local.mk
-	make -j"$(nproc)" CONFIG="$FC_CONFIG"
+	if make CONFIG="$FC_CONFIG"; then
+		info "Flight Controller build successful."
+	else
+		error "Flight Controller build failed."
+		cd ../..
+		return 1
+	fi
 	cd ../..
-	info "Flight Controller build complete."
 }
 
 flash_fc() {
@@ -70,8 +78,12 @@ flash_fc() {
 		error "No Flight Controller HEX firmware found. Build first."
 		return 1
 	fi
-	st-flash --reset --format ihex write "$FIRMWARE_DIR/betaflight/obj/"*.hex
-	info "Flight Controller firmware flashed successfully."
+	if st-flash --reset --format ihex write "${firmware_files[0]}"; then
+		info "Flight Controller firmware flashed successfully."
+	else
+		error "Flight Controller firmware flashing failed."
+		return 1
+	fi
 }
 
 check_and_source_esp_idf() {
@@ -79,7 +91,7 @@ check_and_source_esp_idf() {
 	info "Checking for ESP-IDF presence..."
 	if ! command -v "idf.py" >/dev/null 2>&1; then
 		local export_script
-		export_script=$(find ~ -path "*/tools/activate*.sh" 2>/dev/null || true)
+		export_script=$(find "$HOME" -path "*/.espressif/*" -name "activate*.sh" -type f -print -quit 2>/dev/null || true)
 		if [ -z "$export_script" ]; then
 			error "ESP-IDF not found."
 			return 1
@@ -96,19 +108,31 @@ build_coproc() {
 	check_and_source_esp_idf
 	info "Building Coprocessor firmware..."
 	cd "$FIRMWARE_DIR/coprocessor"
-	idf.py build
+	if idf.py build; then
+		info "Coprocessor build successful."
+	else
+		error "Coprocessor build failed."
+		cd ../..
+		return 1
+	fi
 	cd ../..
-	info "Coprocessor build complete."
 }
 
 flash_coproc() {
 	# Flash the Coprocessor firmware
-	check_and_source_esp_idf
+	if ! check_and_source_esp_idf; then
+		return 1
+	fi
 	info "Flashing Coprocessor firmware..."
 	cd "$FIRMWARE_DIR/coprocessor"
-	idf.py -p /dev/ttyACM0 flash monitor
+	if idf.py -p /dev/ttyACM0 flash monitor; then
+		info "Coprocessor firmware flashed successfully."
+	else
+		error "Coprocessor firmware flashing failed."
+		cd ../..
+		return 1
+	fi
 	cd ../..
-	info "Coprocessor firmware flashed successfully."
 }
 
 clean() {
