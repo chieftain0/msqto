@@ -42,7 +42,7 @@
 ## Sensors
 
 * [ICM-40609-D](https://www.digikey.com/en/products/detail/tdk-invensense/ICM-40609-D/19200630)
-  * Native SPI
+  * Communication: SPI
   * Official Betaflight Support
 
 * [VL53L5CX](https://www.st.com/resource/en/datasheet/vl53l5cx.pdf)
@@ -51,14 +51,15 @@
   * Accuracy (%): $\pm$ 5
   * Update Rate (Hz): 60
 
-* [MLX90640](https://www.digikey.com/en/products/detail/melexis-technologies-nv/MLX90640ESF-BAA-000-TU/8638463)
+* [MLX90642]
   * Resolution: 32x24
   * Max FPS (I2C FM+, Normalized Data): 32
   * Max FPS (I2C FM): 16
   * Communication: I2C
 
 * [OV5640](https://cdn.sparkfun.com/datasheets/Sensors/LightImaging/OV5640_datasheet.pdf)
-  *
+  * Max Resolution: 2592x1944
+  * Communication: DVP
   
 ## Battery
 
