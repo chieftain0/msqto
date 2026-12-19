@@ -34,7 +34,7 @@ build_fc() {
 	info "Building Flight Controller firmware..."
 	cd "$FIRMWARE_DIR"
 	if [ ! -d betaflight/.git ]; then
-		git clone --depth 1 --single-branch --branch master --recurse-submodules --shallow-submodules --jobs "$(nproc)" "$BETAFLIGHT_REPO"
+		git clone --depth 1 --single-branch --branch master --recurse-submodules --shallow-submodules "$BETAFLIGHT_REPO"
 	fi
 	cp -aT betaflight_config/ betaflight/
 	cd betaflight
