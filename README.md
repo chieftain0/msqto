@@ -46,7 +46,15 @@ flowchart TB
     MCU <-->|"UART"| ESP
 ```
 
-## Building and Flashing the Flight Controller Firmware
+## Building and Flashing
+
+Clone the repository with submodules:
+
+```bash
+git clone --recurse-submodules https://github.com/chieftain0/msqto.git
+```
+
+### Flight Controller Firmware
 
 Install the required dependencies for building the firmware:
 
@@ -66,7 +74,7 @@ The firmware then can be flashed to the Flight Controller MCU using the same scr
 ./msqto.sh -flash_fc
 ```
 
-## Building and Flashing the Coprocessor Firmware
+### Coprocessor Firmware
 
 Install ESP-IDF and the required dependencies for building the coprocessor firmware:
 
