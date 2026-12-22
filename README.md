@@ -2,7 +2,7 @@
 
 <img src="logo.png" alt="Logo" width="50%">
 
-Autonomous micro-drone for GPS-denied indoor navigation.
+A compact quadcopter platform for GPS-denied indoor operation, featuring six directional ToF sensors, a camera, and a thermal camera.
 
 ## Hardware Overview
 
@@ -93,3 +93,13 @@ The coprocessor can be flashed using the onboard USB-UART bridge and the provide
 ```bash
 ./msqto.sh -flash_coproc
 ```
+
+## The Team
+
+Developed by a team of students at New York University Abu Dhabi as part of the Senior Year Capstone Project.
+
+| **Behruz Erkinov** | **Sheena (Hsin) Chiang** | **Isaac Kim** |
+| :---: | :---: | :---: |
+| B.S. Electrical Engineering | B.S. Electrical Engineering | B.S. Computer Engineering |
+| New York University Abu Dhabi | New York University Abu Dhabi | New York University Abu Dhabi |
+| [LinkedIn](https://www.linkedin.com/in/behruzerkinov/) · [GitHub](https://github.com/chieftain0) | [LinkedIn](https://www.linkedin.com/in/hsin-chiang/) · [GitHub](https://github.com/beenzpaste) | [LinkedIn](https://www.linkedin.com/in/kimisaac0627/) · [GitHub](https://github.com/kimisaactoast) |
