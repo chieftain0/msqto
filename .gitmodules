@@ -1,0 +1,3 @@
+[submodule "firmware/coprocessor/components/msp/libmsp"]
+	path = firmware/coprocessor/components/msp/libmsp
+	url = https://github.com/beenzpaste/libmsp.git
